@@ -6,6 +6,7 @@ import {
 
 export interface CampaignProgressPanelProps {
   callsign: string;
+  isAdmin: boolean;
   completedLevels: ReadonlySet<number>;
   currentLevel: number; // 1..10
   onSelectChamber: (screenKey: ChamberScreenKey) => void;
@@ -14,11 +15,10 @@ export interface CampaignProgressPanelProps {
 
 /**
  * Signed-In Operative Campaign Hub & Beaming Progress Enclosure.
- * Displays the operative's active chamber, completed chambers, and all 10 named
- * chamber buttons inside a luminous progress conduit with continuous beaming pulses.
  */
 export function CampaignProgressPanel({
   callsign,
+  isAdmin,
   completedLevels,
   currentLevel,
   onSelectChamber,
@@ -31,7 +31,6 @@ export function CampaignProgressPanel({
   const currentSpec =
     GAUNTLET_CHAMBERS[Math.max(0, Math.min(9, currentLevel - 1))];
 
-  // Conduit fill height reaches from Chamber 01 down to the active chamber node
   const conduitReachPct = Math.min(
     100,
     Math.max(6, ((currentLevel - 0.5) / 10) * 100),
@@ -46,14 +45,16 @@ export function CampaignProgressPanel({
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setDevUnlockAll((v) => !v)}
-            className="cq-mono-slashed cursor-pointer border border-dashed border-white/25 px-1.5 py-0.5 text-[9px] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-white hover:text-white"
-            title="Developer toggle to unlock all 10 chambers"
-          >
-            {devUnlockAll ? '[DEV: LOCKED]' : '[DEV: UNLOCK ALL]'}
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setDevUnlockAll((v) => !v)}
+              className="cq-mono-slashed cursor-pointer border border-dashed border-white/25 px-1.5 py-0.5 text-[9px] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-white hover:text-white"
+              title="Admin developer toggle to unlock all 10 chambers"
+            >
+              {devUnlockAll ? '[DEV: LOCKED]' : '[DEV: UNLOCK ALL]'}
+            </button>
+          )}
           <button
             type="button"
             onClick={onSignOut}
@@ -69,7 +70,6 @@ export function CampaignProgressPanel({
         style={{ animation: 'cq-enclosure-border-pulse 3.6s ease-in-out infinite' }}
         className="relative border border-white/50 bg-[var(--cq-bg-panel)] backdrop-blur-md"
       >
-        {/* Crisp White Corner Brackets */}
         <span
           aria-hidden="true"
           className="pointer-events-none absolute -top-[1px] -left-[1px] z-20 h-2.5 w-2.5 border-t-2 border-l-2 border-white"
@@ -111,7 +111,6 @@ export function CampaignProgressPanel({
             </div>
           </div>
 
-          {/* Horizontal Progress Conduit with Travelling Light-Beam Pulse */}
           <div className="relative mt-2.5 h-1.5 w-full overflow-hidden bg-white/12">
             <div
               style={{ width: `${Math.max(8, progressPct)}%` }}
@@ -125,7 +124,6 @@ export function CampaignProgressPanel({
                 className="pointer-events-none absolute inset-y-0 left-0 w-16 bg-gradient-to-r from-transparent via-black/35 to-transparent"
               />
             </div>
-            {/* Beaming sweep across full bar indicating active uplink */}
             <span
               aria-hidden="true"
               style={{
@@ -139,13 +137,11 @@ export function CampaignProgressPanel({
         {/* 10-Chamber Button List Inside Beaming Vertical Conduit Enclosure */}
         <div className="relative max-h-[385px] overflow-y-auto px-4 py-3">
           <div className="relative flex flex-col gap-1.5 pl-6">
-            {/* Background Dim Conduit Spine */}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute top-3 bottom-3 left-[7px] w-[2px] bg-white/14"
             />
 
-            {/* Active Illuminated Conduit Spine + Dual Shooting Beaming Pulses! */}
             <div
               aria-hidden="true"
               style={{ height: `${conduitReachPct}%` }}
@@ -168,14 +164,13 @@ export function CampaignProgressPanel({
               const isCurrent =
                 completedCount < 10 && chamber.level === currentLevel;
               const isUnlocked =
-                devUnlockAll ||
+                (isAdmin && devUnlockAll) ||
                 isCompleted ||
                 isCurrent ||
                 chamber.level <= currentLevel;
 
               return (
                 <div key={chamber.level} className="relative flex items-center">
-                  {/* Left Conduit Node + Beaming Sonar Pulse Ring on Current Chamber */}
                   <div
                     aria-hidden="true"
                     className="pointer-events-none absolute -left-[22px] flex h-4 w-4 items-center justify-center"
@@ -208,7 +203,6 @@ export function CampaignProgressPanel({
                     />
                   </div>
 
-                  {/* Named Chamber Button */}
                   <button
                     type="button"
                     disabled={!isUnlocked}
@@ -223,7 +217,6 @@ export function CampaignProgressPanel({
                             : 'cursor-not-allowed border-white/10 bg-black/50 text-white/30'
                     }`}
                   >
-                    {/* Sweeping Beaming Pulse Inside Active & Completed Buttons */}
                     {isCurrent && (
                       <span
                         aria-hidden="true"

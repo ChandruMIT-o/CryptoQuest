@@ -1,33 +1,13 @@
 /**
- * Level 10 — The Ouroboros Trophy configuration & pure-JS SHA-256 helper.
+ * Level 10 — The Ouroboros Trophy pure-JS SHA-256 helper.
+ * Contains ZERO canonical answers or final password.
  */
-
-export const OUROBOROS_FINAL_ANSWER = 'SOVEREIGN';
-
-export function isValidOuroborosAnswer(input: string): boolean {
-  return (
-    input.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') ===
-    OUROBOROS_FINAL_ANSWER
-  );
-}
 
 export interface GauntletStageSummary {
   readonly door: string;
   readonly title: string;
   readonly canonicalKey: string;
 }
-
-export const GAUNTLET_NINE_KEYS: readonly GauntletStageSummary[] = [
-  { door: '01', title: 'THE CLICHE', canonicalKey: 'PULSAR' },
-  { door: '02', title: 'THE COLONY', canonicalKey: 'EQUILIBRIUM' },
-  { door: '03', title: 'THE UNSPOKEN', canonicalKey: 'ABSENT' },
-  { door: '04', title: 'THE PRISM', canonicalKey: 'PYRAMID' },
-  { door: '05', title: 'THE DISSONANCE', canonicalKey: 'PHANTOM' },
-  { door: '06', title: 'THE CODE', canonicalKey: 'MANTIS' },
-  { door: '07', title: 'THE PALIMPSEST', canonicalKey: 'VAULT' },
-  { door: '08', title: 'THE AFTERGLOW', canonicalKey: 'ZENITH' },
-  { door: '09', title: 'THE APERTURE', canonicalKey: 'D8H4' },
-];
 
 /** Pure-JS SHA-256 (works identically on localhost and LAN HTTP origins without SubtleCrypto) */
 export function sha256HexUpper(ascii: string): string {

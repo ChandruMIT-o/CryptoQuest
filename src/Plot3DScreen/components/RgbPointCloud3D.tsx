@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { THEME_TOKENS } from '../../shared';
-import { RGB_SWATCH_SEQUENCE } from '../rgbShapeData';
+import { type RgbSwatchPoint } from '../rgbShapeData';
+
+export interface RgbPointCloud3DProps {
+  points: readonly RgbSwatchPoint[];
+}
 
 const CUBE_CORNERS: ReadonlyArray<readonly [number, number, number]> = [
   [-1, -1, -1],
@@ -30,10 +34,8 @@ const CUBE_EDGES: ReadonlyArray<readonly [number, number]> = [
 
 /**
  * Interactive drag-to-orbit 3D [0..255]^3 RGB point-cloud viewer.
- * Renders the 165 color coordinates in 3D halftone space so solved / dev inspection
- * reveals the 3D pyramid directly inside the dossier aesthetic.
  */
-export function RgbPointCloud3D() {
+export function RgbPointCloud3D({ points }: RgbPointCloud3DProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [tintColors, setTintColors] = useState(false);
   const tintRef = useRef(tintColors);
@@ -52,7 +54,6 @@ export function RgbPointCloud3D() {
     let height = 1;
     let rafId = 0;
 
-    // Orbit angles: start slightly off-axis and smoothly rotate so 3D depth is unmistakable
     const orbit = {
       yaw: -0.66,
       pitch: -0.42,
@@ -138,7 +139,6 @@ export function RgbPointCloud3D() {
 
       ctx.clearRect(0, 0, width, height);
 
-      // Draw subtle RGB [0..255]^3 bounding wireframe cube
       const projectedCorners = CUBE_CORNERS.map(([cx, cy, cz]) =>
         project(cx, cy, cz),
       );
@@ -156,7 +156,6 @@ export function RgbPointCloud3D() {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Axis labels at R(1,-1,-1), G(-1,1,-1), B(-1,-1,1)
       ctx.font = `500 10px ${THEME_TOKENS.fonts.mono}`;
       ctx.fillStyle = THEME_TOKENS.colors.inkMuted;
       const rAxis = projectedCorners[1];
@@ -166,19 +165,19 @@ export function RgbPointCloud3D() {
       ctx.fillText('G:255', gAxis.sx + 5, gAxis.sy - 4);
       ctx.fillText('B:255', bAxis.sx + 5, bAxis.sy + 3);
 
-      // Project & depth-sort the 165 RGB points
-      const projectedPoints = RGB_SWATCH_SEQUENCE.map((pt) => {
-        const nx = (pt.r - 128) / 112;
-        const ny = (pt.g - 128) / 112;
-        const nz = (pt.b - 128) / 112;
-        const proj = project(nx, ny, nz);
-        return { ...proj, pt };
-      }).sort((a, b) => b.depth - a.depth);
+      const projectedPoints = points
+        .map((pt) => {
+          const nx = (pt.r - 128) / 112;
+          const ny = (pt.g - 128) / 112;
+          const nz = (pt.b - 128) / 112;
+          const proj = project(nx, ny, nz);
+          return { ...proj, pt };
+        })
+        .sort((a, b) => b.depth - a.depth);
 
       const useColor = tintRef.current;
 
       for (const item of projectedPoints) {
-        // Closer points render as larger, brighter halftone dots
         const depthNorm = Math.max(0, Math.min(1, (1.1 - item.depth) / 2.2));
         const dotRadius = (2.1 + depthNorm * 2.8) * item.scale * 1.18;
         const alpha = 0.35 + depthNorm * 0.65;
@@ -207,7 +206,7 @@ export function RgbPointCloud3D() {
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerUp);
     };
-  }, []);
+  }, [points]);
 
   return (
     <div className="flex w-full flex-col gap-2.5 select-none">

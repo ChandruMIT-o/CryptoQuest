@@ -1,13 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { getSynthesizedIntercept } from '../audioSynth';
+import {
+  decodeStereoWavBase64,
+  type SpectrogramPublicPayload,
+} from '../audioSynth';
+
+export interface AudioInterceptDeckProps {
+  interceptData: SpectrogramPublicPayload;
+}
 
 /**
  * Singular surveillance audio intercept player for Level 05 (The Dissonance).
- * Plays the synthesized 16kHz stereo WAV through a single unified halftone waveform
- * without exposing explicit Left / Right channel rails or solo buttons.
  */
-export function AudioInterceptDeck() {
-  const intercept = useMemo(() => getSynthesizedIntercept(), []);
+export function AudioInterceptDeck({ interceptData }: AudioInterceptDeckProps) {
+  const decoded = useMemo(
+    () =>
+      decodeStereoWavBase64(
+        interceptData.wavBase64,
+        interceptData.sampleRate,
+        interceptData.durationSec,
+      ),
+    [interceptData],
+  );
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
 
@@ -58,7 +71,7 @@ export function AudioInterceptDeck() {
 
     if (!audioCtxRef.current) {
       audioCtxRef.current = new AudioContext({
-        sampleRate: intercept.sampleRate,
+        sampleRate: decoded.sampleRate,
       });
     }
     const ctx = audioCtxRef.current;
@@ -68,11 +81,11 @@ export function AudioInterceptDeck() {
 
     const buffer = ctx.createBuffer(
       2,
-      intercept.leftPcm.length,
-      intercept.sampleRate,
+      decoded.leftPcm.length,
+      decoded.sampleRate,
     );
-    buffer.getChannelData(0).set(intercept.leftPcm);
-    buffer.getChannelData(1).set(intercept.rightPcm);
+    buffer.getChannelData(0).set(decoded.leftPcm);
+    buffer.getChannelData(1).set(decoded.rightPcm);
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -80,7 +93,7 @@ export function AudioInterceptDeck() {
 
     const clampedStart = Math.max(
       0,
-      Math.min(intercept.durationSec - 0.05, fromSec),
+      Math.min(decoded.durationSec - 0.05, fromSec),
     );
     offsetSecRef.current = clampedStart;
     startedAtRef.current = ctx.currentTime;
@@ -101,7 +114,7 @@ export function AudioInterceptDeck() {
       const elapsed =
         offsetSecRef.current +
         (audioCtxRef.current.currentTime - startedAtRef.current);
-      const ratio = Math.min(1, elapsed / intercept.durationSec);
+      const ratio = Math.min(1, elapsed / decoded.durationSec);
       setProgress(ratio);
       if (ratio < 1) {
         rafRef.current = window.requestAnimationFrame(tick);
@@ -121,7 +134,8 @@ export function AudioInterceptDeck() {
   };
 
   const handleDownloadWav = () => {
-    const url = URL.createObjectURL(intercept.wavBlob);
+    const wavBlob = new Blob([decoded.wavBytes], { type: 'audio/wav' });
+    const url = URL.createObjectURL(wavBlob);
     const a = document.createElement('a');
     a.href = url;
     a.download = 'intercept_05_stereo.wav';
@@ -131,12 +145,11 @@ export function AudioInterceptDeck() {
     window.setTimeout(() => URL.revokeObjectURL(url), 2000);
   };
 
-  const currentSec = (progress * intercept.durationSec).toFixed(2);
-  const totalSec = intercept.durationSec.toFixed(2);
+  const currentSec = (progress * decoded.durationSec).toFixed(2);
+  const totalSec = decoded.durationSec.toFixed(2);
 
   return (
     <div className="flex w-full flex-col gap-3 select-none">
-      {/* Top Specimen Bar ("STEREO" remains the sole subtle clue) */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="cq-mono-slashed text-[length:var(--cq-text-xs)] tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-mid)] uppercase">
           INTERCEPT_05.WAV // 16KHZ STEREO
@@ -151,7 +164,6 @@ export function AudioInterceptDeck() {
         </button>
       </div>
 
-      {/* Singular Unified Halftone Waveform Frame */}
       <div className="relative border border-[var(--cq-border-mid)] bg-black px-4 py-7 sm:px-6 sm:py-9">
         <span
           aria-hidden="true"
@@ -170,7 +182,6 @@ export function AudioInterceptDeck() {
           className="pointer-events-none absolute -right-[1px] -bottom-[1px] h-2.5 w-2.5 border-r border-b border-[var(--cq-ink-pure)]"
         />
 
-        {/* Subtle Center Zero-Crossing Axis Hairline */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-4 top-1/2 border-t border-dashed border-white/12 sm:inset-x-6"
@@ -189,7 +200,7 @@ export function AudioInterceptDeck() {
               0,
               Math.min(1, (e.clientX - rect.left) / rect.width),
             );
-            const seekSec = ratio * intercept.durationSec;
+            const seekSec = ratio * decoded.durationSec;
             offsetSecRef.current = seekSec;
             setProgress(ratio);
             if (isPlaying) {
@@ -200,17 +211,17 @@ export function AudioInterceptDeck() {
             if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
               const delta = e.key === 'ArrowRight' ? 0.05 : -0.05;
               const nextRatio = Math.max(0, Math.min(1, progress + delta));
-              offsetSecRef.current = nextRatio * intercept.durationSec;
+              offsetSecRef.current = nextRatio * decoded.durationSec;
               setProgress(nextRatio);
             }
           }}
           className="relative z-10 grid h-28 cursor-pointer items-center gap-[3px]"
           style={{
-            gridTemplateColumns: `repeat(${intercept.stereoPeaks.length}, minmax(0, 1fr))`,
+            gridTemplateColumns: `repeat(${interceptData.stereoPeaks.length}, minmax(0, 1fr))`,
           }}
         >
-          {intercept.stereoPeaks.map((pk, idx) => {
-            const barRatio = idx / intercept.stereoPeaks.length;
+          {interceptData.stereoPeaks.map((pk, idx) => {
+            const barRatio = idx / interceptData.stereoPeaks.length;
             const isPast = barRatio <= progress && (isPlaying || progress > 0);
             const dotsCount = Math.max(1, Math.round(pk * 11));
             return (
@@ -234,7 +245,6 @@ export function AudioInterceptDeck() {
         </div>
       </div>
 
-      {/* Singular Transport Bar */}
       <div className="flex items-center justify-between gap-3 border border-[var(--cq-border-subtle)] bg-[var(--cq-bg-panel)] px-3.5 py-2.5">
         <button
           type="button"

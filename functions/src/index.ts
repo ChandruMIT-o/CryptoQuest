@@ -1,32 +1,136 @@
-/**
- * Import function triggers from their respective submodules:
- *
- * import {onCall} from "firebase-functions/v2/https";
- * import {onDocumentWritten} from "firebase-functions/v2/firestore";
- *
- * See a full list of supported triggers at https://firebase.google.com/docs/functions
- */
-
+import {initializeApp} from "firebase-admin/app";
+import {getAuth} from "firebase-admin/auth";
+import {getFirestore} from "firebase-admin/firestore";
 import {setGlobalOptions} from "firebase-functions";
-// import {onRequest} from "firebase-functions/https";
-// import * as logger from "firebase-functions/logger";
+import {
+  type CallableRequest,
+  HttpsError,
+  onCall,
+} from "firebase-functions/v2/https";
+import {
+  adminListUsers as adminListUsersSvc,
+  adminUpdateUserStatus,
+  checkLoginStatus as checkLoginStatusSvc,
+  getProfile as getProfileSvc,
+  signupUser,
+} from "./services/authService.js";
+import {createFirebaseDeps} from "./services/firebaseDeps.js";
+import {
+  adminDevSolveChamber as adminDevSolveChamberSvc,
+  adminGetDevData as adminGetDevDataSvc,
+  getChamberData as getChamberDataSvc,
+  submitChamberAnswer,
+} from "./services/puzzleService.js";
+import {AppError} from "./services/types.js";
 
-// Start writing functions
-// https://firebase.google.com/docs/functions/typescript
-
-// For cost control, you can set the maximum number of containers that can be
-// running at the same time. This helps mitigate the impact of unexpected
-// traffic spikes by instead downgrading performance. This limit is a
-// per-function limit. You can override the limit for each function using the
-// `maxInstances` option in the function's options, e.g.
-// `onRequest({ maxInstances: 5 }, (req, res) => { ... })`.
-// NOTE: setGlobalOptions does not apply to functions using the v1 API. V1
-// functions should each use functions.runWith({ maxInstances: 10 }) instead.
-// In the v1 API, each function can only serve one request per container, so
-// this will be the maximum concurrent request count.
 setGlobalOptions({maxInstances: 10});
 
-// export const helloWorld = onRequest((request, response) => {
-//   logger.info("Hello logs!", {structuredData: true});
-//   response.send("Hello from Firebase!");
-// });
+const app = initializeApp();
+const db = getFirestore(app);
+const adminAuth = getAuth(app);
+const deps = createFirebaseDeps(db, adminAuth);
+
+function requireAuthUid(request: CallableRequest<unknown>): string {
+  if (!request.auth?.uid) {
+    throw new HttpsError("unauthenticated", "Authentication required.");
+  }
+  return request.auth.uid;
+}
+
+async function runService<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof HttpsError) throw err;
+    if (err instanceof AppError) {
+      throw new HttpsError(err.code, err.message);
+    }
+    throw new HttpsError("internal", "Unexpected server error.");
+  }
+}
+
+export const signup = onCall(async (request) => {
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  return runService(() =>
+    signupUser(deps, {
+      firstName: data.firstName,
+      lastName: data.lastName,
+      password: data.password,
+    }),
+  );
+});
+
+export const checkLoginStatus = onCall(async (request) => {
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  return runService(() =>
+    checkLoginStatusSvc(deps, {
+      firstName: data.firstName,
+      lastName: data.lastName,
+    }),
+  );
+});
+
+export const getProfile = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  return runService(() => getProfileSvc(deps, uid));
+});
+
+export const getChamberData = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  return runService(() =>
+    getChamberDataSvc(deps, uid, Number(data.level)),
+  );
+});
+
+export const submitAnswer = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  return runService(() =>
+    submitChamberAnswer(deps, uid, Number(data.level), data.payload),
+  );
+});
+
+export const adminListUsers = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  return runService(() => adminListUsersSvc(deps, uid, data.statusFilter));
+});
+
+export const adminApproveUsers = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  return runService(() =>
+    adminUpdateUserStatus(deps, uid, {
+      uids: data.uids,
+      action: "approve",
+    }),
+  );
+});
+
+export const adminRejectUsers = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  return runService(() =>
+    adminUpdateUserStatus(deps, uid, {
+      uids: data.uids,
+      action: "reject",
+    }),
+  );
+});
+
+export const adminGetDevData = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  return runService(() =>
+    adminGetDevDataSvc(deps, uid, Number(data.level)),
+  );
+});
+
+export const adminDevSolveChamber = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  return runService(() =>
+    adminDevSolveChamberSvc(deps, uid, Number(data.level)),
+  );
+});

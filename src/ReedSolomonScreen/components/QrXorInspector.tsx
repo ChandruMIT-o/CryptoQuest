@@ -1,16 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { THEME_TOKENS } from '../../shared';
-import { getStegoQrArtifact, QR_QUIET_ZONE } from '../qrStegoEngine';
+import {
+  QR_QUIET_ZONE,
+  type PostSolveQrData,
+  type PublicQrData,
+} from '../qrStegoEngine';
 
 type XorLayer = 'xor_full' | 'xor_zoom' | 'corrupted' | 'clean';
 
+export interface QrXorInspectorProps {
+  qrData: PublicQrData;
+  postSolve: PostSolveQrData;
+}
+
 /**
- * Interactive Reed-Solomon XOR Deconstruction Viewer (post-solve & [DEV: XOR LAB]).
- * Shows how (C' XOR C) cancels the entire 65x65 decoy QR to zero, revealing a
- * second, scannable 21x21 Halftone QR Code encoding 'VAULT'!
+ * Interactive Reed-Solomon XOR Deconstruction Viewer (post-solve & Admin XOR lab).
  */
-export function QrXorInspector() {
-  const artifact = useMemo(() => getStegoQrArtifact(), []);
+export function QrXorInspector({ qrData, postSolve }: QrXorInspectorProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [layer, setLayer] = useState<XorLayer>('xor_full');
   const [paperMode, setPaperMode] = useState(false);
@@ -35,16 +41,15 @@ export function QrXorInspector() {
       const [pureR, pureG, pureB] = THEME_TOKENS.rgb.inkPure;
 
       if (layer === 'xor_zoom') {
-        // Full-frame scannable 21x21 extracted halftone QR with 4-module quiet zone!
-        const total = artifact.innerSize + QR_QUIET_ZONE * 2;
+        const total = postSolve.innerSize + QR_QUIET_ZONE * 2;
         const step = sizePx / total;
 
-        for (let r = 0; r < artifact.innerSize; r++) {
-          for (let c = 0; c < artifact.innerSize; c++) {
+        for (let r = 0; r < postSolve.innerSize; r++) {
+          for (let c = 0; c < postSolve.innerSize; c++) {
             const px = (c + QR_QUIET_ZONE + 0.5) * step;
             const py = (r + QR_QUIET_ZONE + 0.5) * step;
 
-            if (artifact.innerQrMatrix[r][c] === 1) {
+            if (postSolve.innerQrMatrix[r][c] === 1) {
               ctx.fillStyle = paperMode
                 ? '#000000'
                 : `rgb(${pureR}, ${pureG}, ${pureB})`;
@@ -62,17 +67,16 @@ export function QrXorInspector() {
         return;
       }
 
-      // 65x65 full matrix view (with 4-module quiet zone)
-      const total = artifact.outerSize + QR_QUIET_ZONE * 2;
+      const total = qrData.outerSize + QR_QUIET_ZONE * 2;
       const step = sizePx / total;
 
-      for (let r = 0; r < artifact.outerSize; r++) {
-        for (let c = 0; c < artifact.outerSize; c++) {
+      for (let r = 0; r < qrData.outerSize; r++) {
+        for (let c = 0; c < qrData.outerSize; c++) {
           const px = (c + QR_QUIET_ZONE + 0.5) * step;
           const py = (r + QR_QUIET_ZONE + 0.5) * step;
 
           if (layer === 'xor_full') {
-            const isError = artifact.errorMask[r][c] === 1;
+            const isError = postSolve.errorMask[r][c] === 1;
             if (isError) {
               ctx.fillStyle = paperMode
                 ? '#000000'
@@ -81,7 +85,6 @@ export function QrXorInspector() {
               ctx.arc(px, py, step * 0.46, 0, Math.PI * 2);
               ctx.fill();
             } else if (!paperMode) {
-              // Cancelled outer QR modules fade to ghost pinpoints
               ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
               ctx.beginPath();
               ctx.arc(px, py, step * 0.11, 0, Math.PI * 2);
@@ -90,8 +93,8 @@ export function QrXorInspector() {
           } else {
             const bit =
               layer === 'corrupted'
-                ? artifact.corruptedMatrix[r][c]
-                : artifact.cleanOuterMatrix[r][c];
+                ? qrData.corruptedMatrix[r][c]
+                : postSolve.cleanOuterMatrix[r][c];
             if (bit === 1) {
               ctx.fillStyle = paperMode
                 ? '#000000'
@@ -109,9 +112,9 @@ export function QrXorInspector() {
     const ro = new ResizeObserver(render);
     ro.observe(canvas);
     return () => ro.disconnect();
-  }, [artifact, layer, paperMode]);
+  }, [qrData, postSolve, layer, paperMode]);
 
-  const maxErr = Math.max(...artifact.rsBlockErrors);
+  const maxErr = Math.max(...postSolve.rsBlockErrors);
 
   return (
     <div className="flex w-full flex-col items-center gap-3 select-none">
@@ -165,10 +168,10 @@ export function QrXorInspector() {
 
       <div className="flex w-full max-w-[460px] items-center justify-between border border-[var(--cq-border-subtle)] bg-[var(--cq-bg-panel)] px-3 py-2">
         <span className="cq-mono-slashed text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase">
-          INNER V01-M QR ({artifact.flippedModulesCount} DOTS)
+          INNER V01-M QR ({postSolve.flippedModulesCount} DOTS)
         </span>
         <span className="cq-mono-slashed text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-mid)] uppercase">
-          PEAK RS ERR: {maxErr} / {artifact.maxBytesPerBlock}B
+          PEAK RS ERR: {maxErr} / {postSolve.maxBytesPerBlock}B
         </span>
       </div>
     </div>

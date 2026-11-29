@@ -1,14 +1,16 @@
-import { MORSE_CHANNELS } from '../morseConfig';
+import { type MorseChannelSpec } from '../morseConfig';
 
 export interface MorseDevMatrixProps {
+  channels: readonly MorseChannelSpec[];
   activeSlotIndex: number | null;
   activeSymbolIndex: number | null;
 }
 
 /**
- * Developer / Post-Solve 6-Channel Multi-Modal Decoder Matrix.
+ * Admin / Post-Solve 6-Channel Multi-Modal Decoder Matrix (hydrated from backend).
  */
 export function MorseDevMatrix({
+  channels,
   activeSlotIndex,
   activeSymbolIndex,
 }: MorseDevMatrixProps) {
@@ -20,7 +22,7 @@ export function MorseDevMatrix({
       </div>
 
       <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-        {MORSE_CHANNELS.map((ch, sIdx) => {
+        {channels.map((ch, sIdx) => {
           const isSlotActive = activeSlotIndex === sIdx;
           return (
             <div

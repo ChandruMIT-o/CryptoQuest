@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { THEME_TOKENS } from '../../shared';
-import { getStegoQrArtifact, QR_QUIET_ZONE } from '../qrStegoEngine';
+import { QR_QUIET_ZONE, type PublicQrData } from '../qrStegoEngine';
 
 type Polarity = 'obsidian' | 'paper';
 
+export interface CorruptedQrSpecimenProps {
+  qrData: PublicQrData;
+}
+
 /**
- * Renders the scannable Version 12-H Corrupted QR Code strictly in circular halftone dots!
- * Includes subtle idle halftone breathing + cursor proximity lens (stabilizing when hovered
- * for instant smartphone camera scanning), polarity switch, PNG export, and 0/1 JSON copy.
+ * Renders the scannable Version 12-H Corrupted QR Code strictly in circular halftone dots.
  */
-export function CorruptedQrSpecimen() {
-  const artifact = useMemo(() => getStegoQrArtifact(), []);
+export function CorruptedQrSpecimen({ qrData }: CorruptedQrSpecimenProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [polarity, setPolarity] = useState<Polarity>('obsidian');
   const [hovered, setHovered] = useState<{ r: number; c: number } | null>(null);
@@ -27,7 +28,7 @@ export function CorruptedQrSpecimen() {
     polarityRef.current = polarity;
   }, [polarity]);
 
-  const totalModules = artifact.outerSize + QR_QUIET_ZONE * 2; // 73 x 73 with quiet zone
+  const totalModules = qrData.outerSize + QR_QUIET_ZONE * 2;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -59,25 +60,22 @@ export function CorruptedQrSpecimen() {
       const step = sizePx / totalModules;
       const ptr = pointerRef.current;
 
-      // Ground fill (4-module quiet zone around the 65x65 halftone grid)
       ctx.fillStyle = isPaper ? '#FFFFFF' : '#000000';
       ctx.fillRect(0, 0, sizePx, sizePx);
 
-      for (let r = 0; r < artifact.outerSize; r++) {
+      for (let r = 0; r < qrData.outerSize; r++) {
         const py = (r + QR_QUIET_ZONE + 0.5) * step;
 
-        for (let c = 0; c < artifact.outerSize; c++) {
+        for (let c = 0; c < qrData.outerSize; c++) {
           const px = (c + QR_QUIET_ZONE + 0.5) * step;
-          const bit = artifact.corruptedMatrix[r][c];
-          const isFunc = artifact.outerFuncMask[r][c];
+          const bit = qrData.corruptedMatrix[r][c];
+          const isFunc = qrData.outerFuncMask[r][c];
 
           if (bit === 1) {
-            // Subtle halftone breathing wave when idle; locks rock-steady when hovered for scanning
             const ambientWave = ptr.active
               ? 0
               : Math.sin(r * 0.21 + c * 0.19 - t * 1.6) * 0.032;
 
-            // Cursor lens subtly crisps nearby halftone dots
             let lensBoost = 0;
             if (ptr.active) {
               const dist = Math.hypot(px - ptr.x, py - ptr.y);
@@ -86,7 +84,6 @@ export function CorruptedQrSpecimen() {
               }
             }
 
-            // Functional finders/alignments have crisp 0.47 radius so camera locks immediately
             const baseRatio = isFunc ? 0.475 : 0.435;
             const radius = Math.max(
               0.8,
@@ -104,7 +101,6 @@ export function CorruptedQrSpecimen() {
             ctx.arc(px, py, radius, 0, Math.PI * 2);
             ctx.fill();
           } else if (!isPaper) {
-            // Ultra-faint halftone registration pinpoints in dark mode
             ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
             ctx.beginPath();
             ctx.arc(px, py, step * 0.1, 0, Math.PI * 2);
@@ -121,10 +117,9 @@ export function CorruptedQrSpecimen() {
       window.cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [artifact, totalModules]);
+  }, [qrData, totalModules]);
 
   const handleDownloadPng = () => {
-    // Export a high-resolution halftone dot PNG
     const offscreen = document.createElement('canvas');
     const step = 12;
     const dim = totalModules * step;
@@ -138,10 +133,10 @@ export function CorruptedQrSpecimen() {
     ctx.fillRect(0, 0, dim, dim);
     ctx.fillStyle = isPaper ? '#000000' : '#FFFFFF';
 
-    for (let r = 0; r < artifact.outerSize; r++) {
-      for (let c = 0; c < artifact.outerSize; c++) {
-        if (artifact.corruptedMatrix[r][c] === 1) {
-          const isFunc = artifact.outerFuncMask[r][c];
+    for (let r = 0; r < qrData.outerSize; r++) {
+      for (let c = 0; c < qrData.outerSize; c++) {
+        if (qrData.corruptedMatrix[r][c] === 1) {
+          const isFunc = qrData.outerFuncMask[r][c];
           ctx.beginPath();
           ctx.arc(
             (c + QR_QUIET_ZONE + 0.5) * step,
@@ -167,7 +162,7 @@ export function CorruptedQrSpecimen() {
   const handleCopyMatrix = async () => {
     try {
       await navigator.clipboard.writeText(
-        JSON.stringify(artifact.corruptedMatrix),
+        JSON.stringify(qrData.corruptedMatrix),
       );
       setCopiedJson(true);
       window.setTimeout(() => setCopiedJson(false), 1600);
@@ -178,7 +173,6 @@ export function CorruptedQrSpecimen() {
 
   return (
     <div className="flex w-full flex-col items-center gap-3 select-none">
-      {/* Top Specimen Toolbar */}
       <div className="flex w-full max-w-[460px] flex-wrap items-center justify-between gap-2">
         <span className="cq-mono-slashed text-[length:var(--cq-text-xs)] tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-mid)] uppercase">
           SPECIMEN // 65×65
@@ -212,7 +206,6 @@ export function CorruptedQrSpecimen() {
         </div>
       </div>
 
-      {/* Framed Halftone QR Specimen */}
       <div className="relative w-full max-w-[460px] border border-[var(--cq-border-mid)] bg-black p-3 sm:p-4">
         <span
           aria-hidden="true"
@@ -245,9 +238,9 @@ export function CorruptedQrSpecimen() {
               Math.floor((py / rect.height) * totalModules) - QR_QUIET_ZONE;
             if (
               mx >= 0 &&
-              mx < artifact.outerSize &&
+              mx < qrData.outerSize &&
               my >= 0 &&
-              my < artifact.outerSize
+              my < qrData.outerSize
             ) {
               setHovered({ r: my, c: mx });
             } else {
@@ -262,11 +255,10 @@ export function CorruptedQrSpecimen() {
         />
       </div>
 
-      {/* Bottom Module Telemetry */}
       <div className="flex w-full max-w-[460px] items-center justify-between border border-[var(--cq-border-subtle)] bg-[var(--cq-bg-panel)] px-3 py-2">
         <span className="cq-mono-slashed text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase">
           {hovered
-            ? `MOD (${hovered.c.toString().padStart(2, '0')}, ${hovered.r.toString().padStart(2, '0')}) // BIT:${artifact.corruptedMatrix[hovered.r][hovered.c]}`
+            ? `MOD (${hovered.c.toString().padStart(2, '0')}, ${hovered.r.toString().padStart(2, '0')}) // BIT:${qrData.corruptedMatrix[hovered.r][hovered.c]}`
             : 'HALFTONE MATRIX // 65×65'}
         </span>
       </div>

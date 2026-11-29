@@ -1,33 +1,61 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { THEME_TOKENS } from '../../shared';
 import {
+  buildGrilleCoords,
   evaluateGrilleIllumination,
-  getBakedCipherGrille,
   GRILLE_GRID_SIZE,
-  JULIA_TARGETS,
   renderMonochromeJulia,
   smoothstep,
-  type JuliaTargetSpec,
+  type JuliaThumbnail,
 } from '../juliaEngine';
 
 export interface JuliaOpticalGrilleProps {
   cRe: number;
   cIm: number;
+  letters: readonly string[];
+  targetThumbnails: readonly JuliaThumbnail[];
 }
 
 const JULIA_RES = 220;
 
+function drawGrayscaleThumbnail(
+  canvas: HTMLCanvasElement,
+  size: number,
+  pixelsBase64: string,
+) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  canvas.width = size;
+  canvas.height = size;
+  const binary = window.atob(pixelsBase64);
+  const imgData = ctx.createImageData(size, size);
+  const data = imgData.data;
+  const count = Math.min(size * size, binary.length);
+  for (let i = 0; i < count; i++) {
+    const v = binary.charCodeAt(i);
+    const off = i * 4;
+    data[off] = v;
+    data[off + 1] = v;
+    data[off + 2] = v;
+    data[off + 3] = 255;
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
 /**
- * 21x21 Optical Cipher Grille layered over the live monochrome Julia Set,
- * with temporal brightness smoothing so letters transition fluidly without flicker.
+ * 21x21 Optical Cipher Grille layered over the live monochrome Julia Set.
  */
-export function JuliaOpticalGrille({ cRe, cIm }: JuliaOpticalGrilleProps) {
-  const grille = useMemo(() => getBakedCipherGrille(), []);
+export function JuliaOpticalGrille({
+  cRe,
+  cIm,
+  letters,
+  targetThumbnails,
+}: JuliaOpticalGrilleProps) {
+  const coords = useMemo(() => buildGrilleCoords(), []);
   const juliaCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lettersCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const juliaImgDataRef = useRef<ImageData | null>(null);
 
-  const cRef = useRef({ re: cRe, im: cIm });
   const targetScoresRef = useRef<Float32Array>(
     new Float32Array(GRILLE_GRID_SIZE * GRILLE_GRID_SIZE),
   );
@@ -44,38 +72,28 @@ export function JuliaOpticalGrille({ cRe, cIm }: JuliaOpticalGrilleProps) {
   const thumbRefs = useRef<Array<HTMLCanvasElement | null>>([null, null, null]);
   const inspectCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [inspectedTarget, setInspectedTarget] =
-    useState<JuliaTargetSpec | null>(null);
+    useState<JuliaThumbnail | null>(null);
 
-  // Render the 3 static target silhouette thumbnails once on mount
   useEffect(() => {
-    JULIA_TARGETS.forEach((t, idx) => {
+    targetThumbnails.forEach((t, idx) => {
       const cnv = thumbRefs.current[idx];
       if (!cnv) return;
-      const ctx = cnv.getContext('2d');
-      if (!ctx) return;
-      renderMonochromeJulia(ctx, cnv.width, t.c.re, t.c.im, true);
+      drawGrayscaleThumbnail(cnv, t.size, t.pixelsBase64);
     });
-  }, []);
+  }, [targetThumbnails]);
 
-  // Render enlarged target silhouette when inspecting
   useEffect(() => {
     if (!inspectedTarget) return;
     const cnv = inspectCanvasRef.current;
     if (!cnv) return;
-    const ctx = cnv.getContext('2d');
-    if (!ctx) return;
-    renderMonochromeJulia(
-      ctx,
-      cnv.width,
-      inspectedTarget.c.re,
-      inspectedTarget.c.im,
-      true,
+    drawGrayscaleThumbnail(
+      cnv,
+      inspectedTarget.size,
+      inspectedTarget.pixelsBase64,
     );
   }, [inspectedTarget]);
 
-  // Update background Julia canvas & target illumination weights when c changes
   useEffect(() => {
-    cRef.current = { re: cRe, im: cIm };
     const jCanvas = juliaCanvasRef.current;
     if (jCanvas) {
       const jCtx = jCanvas.getContext('2d');
@@ -94,12 +112,11 @@ export function JuliaOpticalGrille({ cRe, cIm }: JuliaOpticalGrilleProps) {
       }
     }
 
-    const { scores, peakBoost } = evaluateGrilleIllumination(cRe, cIm);
+    const { scores, peakBoost } = evaluateGrilleIllumination(coords, cRe, cIm);
     targetScoresRef.current = scores;
     targetBoostRef.current = peakBoost;
-  }, [cRe, cIm]);
+  }, [coords, cRe, cIm]);
 
-  // Smooth 60fps optical letter interpolation loop (eliminates swift flickering)
   useEffect(() => {
     const lCanvas = lettersCanvasRef.current;
     if (!lCanvas) return;
@@ -121,7 +138,7 @@ export function JuliaOpticalGrille({ cRe, cIm }: JuliaOpticalGrilleProps) {
     ro.observe(lCanvas);
 
     let rafId = 0;
-    const total = grille.letters.length;
+    const total = Math.min(letters.length, coords.length);
 
     const renderLoop = () => {
       const sBoost = smoothBoostRef.current;
@@ -129,7 +146,6 @@ export function JuliaOpticalGrille({ cRe, cIm }: JuliaOpticalGrilleProps) {
       const sScores = smoothScoresRef.current;
       const tScores = targetScoresRef.current;
 
-      // Damped temporal smoothing (~140ms optical persistence)
       for (let i = 0; i < total; i++) {
         sBoost[i] += (tBoost[i] - sBoost[i]) * 0.16;
         sScores[i] += (tScores[i] - sScores[i]) * 0.2;
@@ -145,10 +161,10 @@ export function JuliaOpticalGrille({ cRe, cIm }: JuliaOpticalGrilleProps) {
       lCtx.textBaseline = 'middle';
 
       for (let i = 0; i < total; i++) {
-        const { r, col } = grille.coords[i];
+        const { r, col } = coords[i];
         const cx = pad + (col + 0.5) * step;
         const cy = pad + (r + 0.5) * step;
-        const ch = grille.letters[i];
+        const ch = letters[i];
         const s = sScores[i];
         const pb = sBoost[i];
 
@@ -181,11 +197,10 @@ export function JuliaOpticalGrille({ cRe, cIm }: JuliaOpticalGrilleProps) {
       window.cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [grille]);
+  }, [letters, coords]);
 
   return (
     <div className="flex w-full flex-col gap-2.5 select-none">
-      {/* Header */}
       <div className="flex items-center justify-between gap-2">
         <span className="cq-mono-slashed text-[length:var(--cq-text-xs)] tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-mid)] uppercase">
           OPTICAL GRILLE // 21×21 CIPHER
@@ -195,7 +210,6 @@ export function JuliaOpticalGrille({ cRe, cIm }: JuliaOpticalGrilleProps) {
         </span>
       </div>
 
-      {/* 1:1 Optical Grille Stage */}
       <div className="relative mx-auto aspect-square w-full max-w-[400px] border border-[var(--cq-border-mid)] bg-black">
         <span
           aria-hidden="true"
@@ -225,7 +239,6 @@ export function JuliaOpticalGrille({ cRe, cIm }: JuliaOpticalGrilleProps) {
           className="pointer-events-none absolute inset-0 h-full w-full"
         />
 
-        {/* Inline Target Silhouette Inspection Overlay */}
         {inspectedTarget && (
           <div
             onClick={() => setInspectedTarget(null)}
@@ -239,8 +252,6 @@ export function JuliaOpticalGrille({ cRe, cIm }: JuliaOpticalGrilleProps) {
             </div>
             <canvas
               ref={inspectCanvasRef}
-              width={280}
-              height={280}
               className="mx-auto aspect-square h-[82%] w-auto border border-[var(--cq-border-subtle)]"
             />
             <span className="cq-mono-slashed text-center text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase">
@@ -250,9 +261,8 @@ export function JuliaOpticalGrille({ cRe, cIm }: JuliaOpticalGrilleProps) {
         )}
       </div>
 
-      {/* Three Target Silhouette Strip */}
       <div className="mx-auto grid w-full max-w-[400px] grid-cols-3 gap-2">
-        {JULIA_TARGETS.map((target, idx) => {
+        {targetThumbnails.map((target, idx) => {
           const isInspected = inspectedTarget?.id === target.id;
           return (
             <button
@@ -273,8 +283,6 @@ export function JuliaOpticalGrille({ cRe, cIm }: JuliaOpticalGrilleProps) {
                 ref={(el) => {
                   thumbRefs.current[idx] = el;
                 }}
-                width={72}
-                height={72}
                 className="h-10 w-10 shrink-0 border border-[var(--cq-border-subtle)] bg-black"
               />
               <div className="min-w-0">

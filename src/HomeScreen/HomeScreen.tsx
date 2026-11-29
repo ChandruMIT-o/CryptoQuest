@@ -9,26 +9,31 @@ import { CampaignProgressPanel } from './components/CampaignProgressPanel';
 import { LiveLeaderboard } from './components/LiveLeaderboard';
 
 export interface HomeScreenProps {
+  uid: string;
   callsign: string;
+  isAdmin: boolean;
   completedLevels: ReadonlySet<number>;
   currentLevel: number;
-  userElapsedSec: number;
+  startedAtMs: number | null;
+  completedAtMs: number | null;
   onSignOut: () => void;
+  onOpenAdmin?: () => void;
   onSelectChamber: (screenKey: ChamberScreenKey) => void;
 }
 
 /**
  * Post-Login Home & Command Hub (Second Screen).
- * - Left: Live Animating Multi-Operative Leaderboard showing everyone who has started the game & what level they are in.
- * - Center: Interactive 3D Chiaroscuro Halftone Monolith.
- * - Right: Beaming 10-Chamber Campaign Progress Enclosure showing active level & completed levels.
  */
 export function HomeScreen({
+  uid,
   callsign,
+  isAdmin,
   completedLevels,
   currentLevel,
-  userElapsedSec,
+  startedAtMs,
+  completedAtMs,
   onSignOut,
+  onOpenAdmin,
   onSelectChamber,
 }: HomeScreenProps) {
   const [pulseCount, setPulseCount] = useState(0);
@@ -37,7 +42,7 @@ export function HomeScreen({
     setPulseCount((prev) => prev + 1);
   }, []);
 
-  const activeHandle = callsign.trim() || 'DEV_OPR';
+  const activeHandle = callsign.trim().toUpperCase() || 'OPERATIVE';
 
   return (
     <main className="min-h-dvh w-full bg-[var(--cq-bg-void)]">
@@ -67,10 +72,23 @@ export function HomeScreen({
           </div>
 
           <div className="flex flex-col items-end text-right">
-            <div className="mb-2 flex items-center gap-3">
+            <div className="mb-2 flex items-center gap-2.5">
               <span className="cq-mono-slashed text-[length:var(--cq-text-xs)] tracking-[var(--cq-tracking-label)] text-white uppercase">
                 {activeHandle}
+                {isAdmin ? ' [ADMIN]' : ''}
               </span>
+              {isAdmin && onOpenAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerPulse();
+                    onOpenAdmin();
+                  }}
+                  className="cq-mono-slashed cursor-pointer border border-white bg-white px-2.5 py-1 text-[length:var(--cq-text-micro)] font-bold tracking-[var(--cq-tracking-label)] text-black uppercase transition-opacity hover:opacity-85"
+                >
+                  ADMIN CONSOLE
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -79,12 +97,12 @@ export function HomeScreen({
                 }}
                 className="cq-mono-slashed cursor-pointer border border-[var(--cq-border-subtle)] bg-black/80 px-2.5 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-white hover:text-white"
               >
-                ← LOGIN
+                SIGN OUT ×
               </button>
             </div>
 
             <ul className="flex flex-col gap-0.5 text-[length:var(--cq-text-micro)] font-medium tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-muted)] uppercase">
-              <li className="text-white">CLEARANCE LOCKED</li>
+              <li className="text-white">CLEARANCE VERIFIED</li>
               <li>LIVE TELEMETRY LINKED</li>
             </ul>
 
@@ -94,21 +112,23 @@ export function HomeScreen({
           </div>
         </header>
 
-        {/* Center Post-Login Hub: Left Live Leaderboard + Center Sculpture Corridor + Right Beaming Progress Enclosure */}
+        {/* Center Post-Login Hub */}
         <div className="relative z-10 mx-auto my-5 grid w-full max-w-[1680px] grid-cols-1 items-center gap-8 lg:my-3 lg:grid-cols-[minmax(330px,430px)_minmax(30px,1fr)_minmax(360px,445px)]">
           <LiveLeaderboard
+            userUid={uid}
             userCallsign={activeHandle}
-            isUserSignedIn
+            isAdmin={isAdmin}
             userCurrentLevel={currentLevel}
             userCompletedCount={completedLevels.size}
-            userElapsedSec={userElapsedSec}
+            userStartedAtMs={startedAtMs}
+            userCompletedAtMs={completedAtMs}
           />
 
-          {/* Breathing corridor for the central 3D chiaroscuro halftone monolith */}
           <div aria-hidden="true" className="hidden lg:block" />
 
           <CampaignProgressPanel
             callsign={activeHandle}
+            isAdmin={isAdmin}
             completedLevels={completedLevels}
             currentLevel={currentLevel}
             onSelectChamber={(screenKey) => onSelectChamber(screenKey)}

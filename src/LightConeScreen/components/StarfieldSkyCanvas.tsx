@@ -3,30 +3,28 @@ import { THEME_TOKENS } from '../../shared';
 import {
   buildCatalogJsonString,
   LOOP_DURATION_SEC,
-  STAR_RECORDS,
-  type InternalStarRecord,
+  type StarCatalogEntry,
 } from '../starCatalog';
+
+export interface StarfieldSkyCanvasProps {
+  stars: readonly StarCatalogEntry[];
+}
 
 /**
  * Interactive 3D Night-Sky Observatory over a 20.0s loop.
- * - Dragging shifts observer parallax laterally so nearby vs deep-field stars reveal 3D depth.
- * - Stars flash asynchronously at their observed timestamps t_obs,k in crisp halftone flares.
- * - Exports catalog.json for external light-cone delay reversal.
  */
-export function StarfieldSkyCanvas() {
+export function StarfieldSkyCanvas({ stars }: StarfieldSkyCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(true);
   const [timeSec, setTimeSec] = useState(0);
-  const [hoveredStar, setHoveredStar] = useState<InternalStarRecord | null>(
-    null,
-  );
+  const [hoveredStar, setHoveredStar] = useState<StarCatalogEntry | null>(null);
   const [copiedJson, setCopiedJson] = useState(false);
 
   const isPlayingRef = useRef(isPlaying);
   const timeSecRef = useRef(0);
   const camOffsetRef = useRef({ x: 0, y: 0, targetX: 0, targetY: 0 });
   const projectedCacheRef = useRef<
-    Array<{ sx: number; sy: number; star: InternalStarRecord }>
+    Array<{ sx: number; sy: number; star: StarCatalogEntry }>
   >([]);
 
   useEffect(() => {
@@ -90,8 +88,7 @@ export function StarfieldSkyCanvas() {
           Math.min(0.85, dragStart.camY + dy * 1.6),
         );
       } else {
-        // Hit-test closest projected star for hover telemetry
-        let best: InternalStarRecord | null = null;
+        let best: StarCatalogEntry | null = null;
         let bestDist = 14;
         for (const item of projectedCacheRef.current) {
           const d = Math.hypot(px - item.sx, py - item.sy);
@@ -131,7 +128,6 @@ export function StarfieldSkyCanvas() {
         setTimeSec(timeSecRef.current);
       }
 
-      // Smooth camera parallax interpolation
       const cam = camOffsetRef.current;
       cam.x += (cam.targetX - cam.x) * 0.12;
       cam.y += (cam.targetY - cam.y) * 0.12;
@@ -139,7 +135,6 @@ export function StarfieldSkyCanvas() {
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, width, height);
 
-      // Subtle celestial RA / Dec graticule reticle
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -155,7 +150,6 @@ export function StarfieldSkyCanvas() {
       }
       ctx.stroke();
 
-      // Center optical crosshair
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
       ctx.beginPath();
       ctx.moveTo(width * 0.5 - 8, height * 0.5);
@@ -171,11 +165,11 @@ export function StarfieldSkyCanvas() {
       const nextCache: Array<{
         sx: number;
         sy: number;
-        star: InternalStarRecord;
+        star: StarCatalogEntry;
       }> = [];
 
-      for (let i = 0; i < STAR_RECORDS.length; i++) {
-        const st = STAR_RECORDS[i];
+      for (let i = 0; i < stars.length; i++) {
+        const st = stars[i];
         const u = (st.x_ls - cam.x) / st.z_ls;
         const v = (st.y_ls - cam.y) / st.z_ls;
         const sx = width * 0.5 + u * fovScaleX;
@@ -185,12 +179,10 @@ export function StarfieldSkyCanvas() {
         if (sx < -16 || sx > width + 16 || sy < -16 || sy > height + 16)
           continue;
 
-        // Compute cyclic flash delta since t_obs_s
         let delta = curT - st.t_obs_s;
         if (delta < -LOOP_DURATION_SEC * 0.5) delta += LOOP_DURATION_SEC;
         if (delta > LOOP_DURATION_SEC * 0.5) delta -= LOOP_DURATION_SEC;
 
-        // Sharp attack (30ms), smooth 1.1s cooling ember trail across 1,680 stars
         let flash = 0;
         if (delta >= -0.03 && delta <= 1.15) {
           flash =
@@ -199,13 +191,11 @@ export function StarfieldSkyCanvas() {
               : Math.exp(-delta * 4.2);
         }
 
-        // Keep un-flashed stars whisper-faint so only active optical transients dominate the sky
         const depthFactor = Math.max(0.2, 1 - (st.z_ls - 3.2) / 15.5);
         const baseR = 0.65 + depthFactor * 0.4;
         const radius = baseR + flash * 3.1;
         const alpha = Math.min(1, 0.055 + depthFactor * 0.055 + flash * 0.9);
 
-        // Expanding halftone shock ring on transient peak
         if (flash > 0.45) {
           const ringR = 3 + (1 - flash) * 9;
           ctx.strokeStyle = `rgba(${pureR}, ${pureG}, ${pureB}, ${(flash * 0.38).toFixed(3)})`;
@@ -214,7 +204,6 @@ export function StarfieldSkyCanvas() {
           ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
           ctx.stroke();
 
-          // Crisp 4-point diffraction spike
           const spike = 3 + flash * 5.5;
           ctx.beginPath();
           ctx.moveTo(sx - spike, sy);
@@ -243,10 +232,10 @@ export function StarfieldSkyCanvas() {
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerUp);
     };
-  }, []);
+  }, [stars]);
 
   const handleDownloadCatalog = () => {
-    const blob = new Blob([buildCatalogJsonString()], {
+    const blob = new Blob([buildCatalogJsonString(stars)], {
       type: 'application/json',
     });
     const url = URL.createObjectURL(blob);
@@ -261,7 +250,7 @@ export function StarfieldSkyCanvas() {
 
   const handleCopyJson = async () => {
     try {
-      await navigator.clipboard.writeText(buildCatalogJsonString());
+      await navigator.clipboard.writeText(buildCatalogJsonString(stars));
       setCopiedJson(true);
       window.setTimeout(() => setCopiedJson(false), 1600);
     } catch {
@@ -271,10 +260,9 @@ export function StarfieldSkyCanvas() {
 
   return (
     <div className="flex w-full flex-col gap-3 select-none">
-      {/* Top Specimen Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="cq-mono-slashed text-[length:var(--cq-text-xs)] tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-mid)] uppercase">
-          DEEP-FIELD // {STAR_RECORDS.length} STARS (LS)
+          DEEP-FIELD // {stars.length} STARS (LS)
         </span>
 
         <div className="flex items-center gap-1.5">
@@ -295,7 +283,6 @@ export function StarfieldSkyCanvas() {
         </div>
       </div>
 
-      {/* Framed 3D Sky Viewport (Expanded Deep-Field Observatory) */}
       <div className="relative h-[clamp(320px,54dvh,620px)] w-full border border-[var(--cq-border-mid)] bg-black">
         <span
           aria-hidden="true"
@@ -325,7 +312,6 @@ export function StarfieldSkyCanvas() {
         </span>
       </div>
 
-      {/* Custom Observatory Chronometer Scrubber & Telemetry */}
       <div className="flex flex-col gap-2.5 border border-[var(--cq-border-subtle)] bg-[var(--cq-bg-panel)] p-3.5">
         <div className="flex items-center gap-3.5">
           <button
@@ -340,7 +326,6 @@ export function StarfieldSkyCanvas() {
             {isPlaying ? '❚❚ PAUSE' : '▶ PLAY'}
           </button>
 
-          {/* Bespoke Vernier Chronometer Timeline Scrubber */}
           <div
             role="slider"
             tabIndex={0}
@@ -394,9 +379,7 @@ export function StarfieldSkyCanvas() {
             }}
             className="group relative flex h-10 flex-1 cursor-ew-resize touch-none items-center border border-[var(--cq-border-mid)] bg-black px-2.5 focus-visible:outline focus-visible:outline-1 focus-visible:outline-white"
           >
-            {/* Inner Track Area */}
             <div className="relative h-full w-full">
-              {/* Etched Vernier Ruler Graduations (40 ticks = every 0.5s; major every 2.0s) */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 flex items-end justify-between pb-1"
@@ -405,17 +388,12 @@ export function StarfieldSkyCanvas() {
                   const isMajor = idx % 4 === 0;
                   const isMid = idx % 2 === 0;
                   const tickRatio = idx / 40;
-                  const isPassed =
-                    tickRatio <= timeSec / LOOP_DURATION_SEC;
+                  const isPassed = tickRatio <= timeSec / LOOP_DURATION_SEC;
                   return (
                     <span
                       key={idx}
                       className={`w-[1px] transition-colors duration-75 ${
-                        isMajor
-                          ? 'h-3'
-                          : isMid
-                            ? 'h-2'
-                            : 'h-1'
+                        isMajor ? 'h-3' : isMid ? 'h-2' : 'h-1'
                       } ${
                         isPassed
                           ? isMajor
@@ -430,7 +408,6 @@ export function StarfieldSkyCanvas() {
                 })}
               </div>
 
-              {/* Major Second Scale Markers along Top Edge */}
               <div
                 aria-hidden="true"
                 className="cq-mono-slashed pointer-events-none absolute inset-x-0 top-1 flex justify-between text-[8px] leading-none text-white/35"
@@ -442,7 +419,6 @@ export function StarfieldSkyCanvas() {
                 <span>20S</span>
               </div>
 
-              {/* Center Baseline Axis + Swept Luminous Progress Bar */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-x-0 top-1/2 h-[2px] -translate-y-1/2 bg-white/14"
@@ -455,7 +431,6 @@ export function StarfieldSkyCanvas() {
                 className="pointer-events-none absolute top-1/2 left-0 h-[2px] -translate-y-1/2 bg-white shadow-[0_0_8px_rgba(255,255,255,0.6)]"
               />
 
-              {/* Precision Optical Vernier Reticle Thumb */}
               <div
                 aria-hidden="true"
                 style={{

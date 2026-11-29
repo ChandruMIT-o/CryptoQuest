@@ -5,7 +5,7 @@ import {
   DEFAULT_PLANE_BOUNDS,
   ESCAPE_RADIUS,
   evaluateMandelbrotPoint,
-  JULIA_TARGETS,
+  type JuliaTargetSpec,
   type TrailSample,
 } from '../juliaEngine';
 
@@ -25,6 +25,7 @@ export interface BookmarkPin {
 
 export interface ComplexOrbitPlaneProps {
   showMandelbrotOverlay: boolean;
+  targets?: readonly JuliaTargetSpec[];
   flyRequest: FlyTargetRequest | null;
   onCChange: (re: number, im: number) => void;
 }
@@ -38,12 +39,14 @@ const MAX_TRAIL_POINTS = 6500;
  */
 export function ComplexOrbitPlane({
   showMandelbrotOverlay,
+  targets = [],
   flyRequest,
   onCChange,
 }: ComplexOrbitPlaneProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const onCChangeRef = useRef(onCChange);
   const showMandelRef = useRef(showMandelbrotOverlay);
+  const targetsRef = useRef<readonly JuliaTargetSpec[]>(targets);
 
   const [telemetry, setTelemetry] = useState({
     coord: 'c = -0.18000 + 0.22000i',
@@ -76,6 +79,10 @@ export function ComplexOrbitPlane({
   useEffect(() => {
     showMandelRef.current = showMandelbrotOverlay;
   }, [showMandelbrotOverlay]);
+
+  useEffect(() => {
+    targetsRef.current = targets;
+  }, [targets]);
 
   useEffect(() => {
     if (flyRequest && controlsRef.current) {
@@ -704,9 +711,9 @@ export function ComplexOrbitPlane({
         ctx.fill();
       }
 
-      // Target markers when Dev/Victory Mandelbrot overlay is active
-      if (showMandelRef.current) {
-        for (const t of JULIA_TARGETS) {
+      // Target markers when Admin/Victory Mandelbrot overlay is active
+      if (showMandelRef.current && targetsRef.current.length > 0) {
+        for (const t of targetsRef.current) {
           const pos = complexToScreen(t.c.re, t.c.im);
           ctx.save();
           ctx.beginPath();

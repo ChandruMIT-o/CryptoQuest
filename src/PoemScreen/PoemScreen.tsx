@@ -1,4 +1,10 @@
-import { useCallback, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import {
+  adminDevSolve,
+  adminFetchDevData,
+  fetchChamberData,
+  submitChamberAnswer,
+} from '../firebase/api';
 import {
   ChamberFeedbackOverlay,
   CipherScrambleText,
@@ -13,71 +19,141 @@ import {
 } from '../shared';
 import { LipogramAuditMatrix } from './components/LipogramAuditMatrix';
 import { PoemManuscript } from './components/PoemManuscript';
-import { isValidPoemAnswer, POEM_ANSWER } from './poemData';
+import { type PoemStanza } from './poemData';
 
 export interface PoemScreenProps {
   callsign: string;
-  onSolve?: () => void;
+  isAdmin?: boolean;
+  onSolve?: (completedLevels?: number[], currentLevel?: number) => void;
   onExitToLogin: () => void;
   onProceedNext: () => void;
 }
 
+interface PoemPublicData {
+  stanzas: PoemStanza[];
+}
+
+interface PoemPostSolveData {
+  omittedLetters: string[];
+}
+
+interface PoemDevData {
+  passkey: string;
+  omittedLetters: string[];
+}
+
 export function PoemScreen({
   callsign,
+  isAdmin = false,
   onSolve,
   onExitToLogin,
   onProceedNext,
 }: PoemScreenProps) {
+  const [stanzas, setStanzas] = useState<PoemStanza[]>([]);
+  const [omittedLetters, setOmittedLetters] = useState<string[] | null>(null);
+  const [solvedPasskey, setSolvedPasskey] = useState('');
   const [answer, setAnswer] = useState('');
-  const [status, setStatus] = useState<'idle' | 'wrong' | 'solved'>('idle');
+  const [status, setStatus] = useState<
+    'idle' | 'submitting' | 'wrong' | 'solved'
+  >('idle');
   const [feedback, setFeedback] = useState<FeedbackEvent | null>(null);
   const [revealAudit, setRevealAudit] = useState(false);
   const [focusMode, setFocusMode] = useState<HalftoneFocusMode>('idle');
   const [pulseCount, setPulseCount] = useState(0);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetchChamberData<PoemPublicData, PoemDevData>(3)
+      .then((res) => {
+        if (cancelled) return;
+        setStanzas(res.data.stanzas);
+        if (res.alreadySolved && res.postSolveData) {
+          setStatus('solved');
+          setSolvedPasskey(res.postSolveData.passkey);
+          setOmittedLetters(res.postSolveData.omittedLetters);
+          setFocusMode('authenticated');
+        }
+      })
+      .catch(() => {
+        // Handled cleanly
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const triggerPulse = useCallback(() => {
     setPulseCount((c) => c + 1);
   }, []);
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (status === 'submitting') return;
     triggerPulse();
+    setStatus('submitting');
 
-    if (isValidPoemAnswer(answer)) {
-      setStatus('solved');
-      setRevealAudit(true);
-      setFocusMode('authenticated');
-      onSolve?.();
-      setFeedback((prev) => ({
-        kind: 'success',
-        nonce: (prev?.nonce ?? 0) + 1,
-        doorNumber: '03',
-        passkey: POEM_ANSWER,
-      }));
-    } else {
+    try {
+      const res = await submitChamberAnswer<PoemPostSolveData>(3, { answer });
+      if (res.solved && res.passkey) {
+        setStatus('solved');
+        setSolvedPasskey(res.passkey);
+        if (res.postSolveData?.omittedLetters) {
+          setOmittedLetters(res.postSolveData.omittedLetters);
+        }
+        setRevealAudit(true);
+        setFocusMode('authenticated');
+        onSolve?.(res.completedLevels, res.currentLevel);
+        setFeedback((prev) => ({
+          kind: 'success',
+          nonce: (prev?.nonce ?? 0) + 1,
+          doorNumber: '03',
+          passkey: res.passkey!,
+        }));
+      } else {
+        setStatus('wrong');
+        setFeedback((prev) => ({
+          kind: 'error',
+          nonce: (prev?.nonce ?? 0) + 1,
+          doorNumber: '03',
+          errorLabel: res.errorLabel ?? 'INVALID CIPHER',
+        }));
+      }
+    } catch {
       setStatus('wrong');
       setFeedback((prev) => ({
         kind: 'error',
         nonce: (prev?.nonce ?? 0) + 1,
         doorNumber: '03',
-        errorLabel: 'INVALID CIPHER',
+        errorLabel: 'TRANSMISSION ERROR',
       }));
     }
   };
 
-  const handleDevSolve = () => {
-    setAnswer(POEM_ANSWER);
+  const handleToggleDevAudit = async () => {
+    triggerPulse();
+    if (!revealAudit && !omittedLetters) {
+      const res = await adminFetchDevData<PoemDevData>(3);
+      setOmittedLetters(res.devData.omittedLetters);
+    }
+    setRevealAudit((v) => !v);
+  };
+
+  const handleDevSolve = async () => {
+    triggerPulse();
+    const res = await adminDevSolve<PoemDevData>(3);
+    setAnswer(res.devData.passkey);
+    setSolvedPasskey(res.devData.passkey);
+    setOmittedLetters(res.devData.omittedLetters);
     setStatus('solved');
     setRevealAudit(true);
     setFocusMode('authenticated');
-    onSolve?.();
+    onSolve?.(res.completedLevels, res.currentLevel);
     setFeedback((prev) => ({
       kind: 'success',
       nonce: (prev?.nonce ?? 0) + 1,
       doorNumber: '03',
-      passkey: POEM_ANSWER,
+      passkey: res.devData.passkey,
     }));
-    triggerPulse();
   };
 
   return (
@@ -85,7 +161,6 @@ export function PoemScreen({
       <ChamberFeedbackOverlay event={feedback} />
 
       <section className="relative flex min-h-dvh w-full flex-col justify-between overflow-hidden bg-[var(--cq-bg-stage)] p-[var(--cq-dossier-pad)]">
-        {/* Subtle Ambient Halftone Field */}
         <HalftoneCanvas
           variant="ambient"
           focusMode={focusMode}
@@ -93,7 +168,6 @@ export function PoemScreen({
           className="absolute inset-0 h-full w-full opacity-80"
         />
 
-        {/* Minimal Top Header */}
         <header className="relative z-10 flex items-start justify-between gap-4">
           <DotMatrixText
             text="03"
@@ -106,30 +180,31 @@ export function PoemScreen({
 
           <div className="flex flex-col items-end gap-2 text-right">
             <div className="cq-mono-slashed flex items-center gap-3 text-[length:var(--cq-text-xs)] tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-mid)] uppercase">
-              <span>{callsign || 'OPR_DEV'}</span>
+              <span>{callsign || 'OPERATIVE'}</span>
               <span className="text-[var(--cq-ink-faint)]">/</span>
               <span>03 OF 10</span>
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setRevealAudit((v) => !v);
-                  triggerPulse();
-                }}
-                className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
-              >
-                {revealAudit ? '[DEV: HIDE AUDIT]' : '[DEV: LEXICON]'}
-              </button>
-              {status !== 'solved' && (
-                <button
-                  type="button"
-                  onClick={handleDevSolve}
-                  className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
-                >
-                  [DEV: SOLVE]
-                </button>
+              {isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleDevAudit()}
+                    className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
+                  >
+                    {revealAudit ? '[DEV: HIDE AUDIT]' : '[DEV: LEXICON]'}
+                  </button>
+                  {status !== 'solved' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDevSolve()}
+                      className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
+                    >
+                      [DEV: SOLVE]
+                    </button>
+                  )}
+                </>
               )}
               <button
                 type="button"
@@ -142,15 +217,21 @@ export function PoemScreen({
           </div>
         </header>
 
-        {/* Core Workspace */}
         <div className="relative z-10 mx-auto my-6 grid w-full max-w-[1480px] grid-cols-1 items-center gap-8 lg:my-4 lg:grid-cols-[minmax(0,1fr)_335px] lg:gap-8">
-          {/* Left: Wide 6-Stanza Manuscript + Optional 6x26 Audit Matrix */}
           <div className="flex min-w-0 flex-col gap-3">
-            <PoemManuscript revealAudit={revealAudit} />
-            {revealAudit && <LipogramAuditMatrix />}
+            <PoemManuscript
+              stanzas={stanzas}
+              omittedLetters={omittedLetters}
+              revealAudit={revealAudit}
+            />
+            {revealAudit && omittedLetters && (
+              <LipogramAuditMatrix
+                stanzas={stanzas}
+                omittedLetters={omittedLetters}
+              />
+            )}
           </div>
 
-          {/* Right: Stark Inverted Door Passkey Vault */}
           <InvertedVaultCard feedback={feedback} isSolved={status === 'solved'}>
             {status === 'solved' ? (
               <div className="flex flex-col gap-4 p-6">
@@ -160,22 +241,24 @@ export function PoemScreen({
                   </div>
                   <div className="cq-mono-slashed mt-1 text-[length:var(--cq-text-lg)] font-bold tracking-[var(--cq-tracking-mono)] text-black uppercase">
                     <CipherScrambleText
-                      text={POEM_ANSWER}
+                      text={solvedPasskey}
                       triggerKey={feedback?.nonce}
                     />
                   </div>
                 </div>
 
                 <div className="flex flex-col gap-2.5">
-                  <TacticalButton
-                    type="button"
-                    variant="ghost"
-                    inverted
-                    onClick={() => setRevealAudit((v) => !v)}
-                    className="w-full"
-                  >
-                    {revealAudit ? 'HIDE LEXICON AUDIT' : 'SHOW LEXICON AUDIT'}
-                  </TacticalButton>
+                  {omittedLetters && (
+                    <TacticalButton
+                      type="button"
+                      variant="ghost"
+                      inverted
+                      onClick={() => setRevealAudit((v) => !v)}
+                      className="w-full"
+                    >
+                      {revealAudit ? 'HIDE LEXICON AUDIT' : 'SHOW LEXICON AUDIT'}
+                    </TacticalButton>
+                  )}
                   <TacticalButton
                     type="button"
                     variant="proceed"
@@ -209,7 +292,12 @@ export function PoemScreen({
                   }}
                 />
 
-                <TacticalButton type="submit" inverted rightBadge="UNLOCK →">
+                <TacticalButton
+                  type="submit"
+                  inverted
+                  isLoading={status === 'submitting'}
+                  rightBadge="UNLOCK →"
+                >
                   SUBMIT PASSWORD
                 </TacticalButton>
               </form>
@@ -217,7 +305,6 @@ export function PoemScreen({
           </InvertedVaultCard>
         </div>
 
-        {/* Minimal Footer */}
         <footer className="relative z-10 flex flex-wrap items-end justify-between gap-4">
           <DotMatrixText
             text="THE UNSPOKEN"

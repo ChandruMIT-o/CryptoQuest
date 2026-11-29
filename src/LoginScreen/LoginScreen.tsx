@@ -1,35 +1,21 @@
 import { useCallback, useState } from 'react';
-import {
-  HalftoneCanvas,
-  type ChamberScreenKey,
-  type HalftoneFocusMode,
-} from '../shared';
+import { formatOperativeHandle } from '../firebase/nameUtils';
+import { HalftoneCanvas, type HalftoneFocusMode } from '../shared';
 import { AuthPanel } from './components/AuthPanel';
 import { DossierFooter } from './components/DossierFooter';
 import { DossierHeader } from './components/DossierHeader';
 
 export interface LoginScreenProps {
-  initialCallsign?: string;
-  onAuthenticate: (callsign: string) => void;
-  onDevSkipLogin: (callsign: string) => void;
-  onQuickSelectChamber: (
-    screenKey: ChamberScreenKey,
-    callsignOverride: string,
-  ) => void;
+  onAuthenticate: () => Promise<void> | void;
 }
 
 /**
  * CryptoQuest Pre-Login Gateway (First Screen).
- * Displays the interactive chiaroscuro halftone monolith and the Operative Access Terminal,
- * plus a developer shortcut to skip login directly into the post-login Command Hub.
+ * Displays the interactive chiaroscuro halftone monolith and the First/Last Name + Password Auth Terminal.
  */
-export function LoginScreen({
-  initialCallsign = '',
-  onAuthenticate,
-  onDevSkipLogin,
-  onQuickSelectChamber,
-}: LoginScreenProps) {
-  const [draftCallsign, setDraftCallsign] = useState(initialCallsign);
+export function LoginScreen({ onAuthenticate }: LoginScreenProps) {
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
   const [focusMode, setFocusMode] = useState<HalftoneFocusMode>('idle');
   const [pulseCount, setPulseCount] = useState(0);
 
@@ -37,10 +23,7 @@ export function LoginScreen({
     setPulseCount((prev) => prev + 1);
   }, []);
 
-  const handleSkip = useCallback(() => {
-    const fallbackHandle = draftCallsign.trim().toUpperCase() || 'DEV_OPR';
-    onDevSkipLogin(fallbackHandle);
-  }, [draftCallsign, onDevSkipLogin]);
+  const seedText = formatOperativeHandle(firstName, lastName);
 
   return (
     <main className="min-h-dvh w-full bg-[var(--cq-bg-void)]">
@@ -53,29 +36,20 @@ export function LoginScreen({
         />
 
         {/* Top Surveillance Bar */}
-        <DossierHeader
-          callsign={draftCallsign}
-          focusMode={focusMode}
-          onDevSkipLogin={handleSkip}
-        />
+        <DossierHeader seedText={seedText} focusMode={focusMode} />
 
         {/* Center Gateway: Open Sculpture Stage on Left + Access Terminal on Right */}
         <div className="relative z-10 mx-auto my-5 grid w-full max-w-[1440px] grid-cols-1 items-center gap-8 lg:my-3 lg:grid-cols-[1fr_minmax(360px,425px)]">
           <div aria-hidden="true" className="hidden lg:block" />
 
           <AuthPanel
-            callsign={draftCallsign}
-            onCallsignChange={setDraftCallsign}
+            firstName={firstName}
+            lastName={lastName}
+            onFirstNameChange={setFirstName}
+            onLastNameChange={setLastName}
             onFocusModeChange={setFocusMode}
             onKeystrokePulse={triggerPulse}
-            onAuthenticated={(handle) => {
-              triggerPulse();
-              onAuthenticate(handle);
-            }}
-            onDevSkipLogin={handleSkip}
-            onQuickSelectChamber={(screenKey, handle) =>
-              onQuickSelectChamber(screenKey, handle)
-            }
+            onAuthenticated={onAuthenticate}
           />
         </div>
 

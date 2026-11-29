@@ -1,4 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { AdminScreen } from './AdminScreen';
+import {
+  fetchOperativeProfile,
+  signOutOperative,
+  type OperativeProfile,
+} from './firebase/api';
+import { auth } from './firebase/config';
 import { GenomeScreen } from './GenomeScreen';
 import { HomeScreen } from './HomeScreen';
 import { JuliaGrilleScreen } from './JuliaGrilleScreen';
@@ -13,51 +21,7 @@ import { ReedSolomonScreen } from './ReedSolomonScreen';
 import { HalftoneTransition, type ChamberScreenKey } from './shared';
 import { SpectrogramScreen } from './SpectrogramScreen';
 
-type ActiveScreen = 'login' | 'home' | ChamberScreenKey;
-
-const SESSION_STORAGE_KEY = 'cq_gauntlet_session_v1';
-
-interface StoredGauntletSession {
-  isSignedIn: boolean;
-  callsign: string;
-  completedLevels: number[];
-  elapsedSec: number;
-}
-
-function loadInitialSession(): StoredGauntletSession {
-  try {
-    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
-    if (!raw) {
-      return {
-        isSignedIn: false,
-        callsign: '',
-        completedLevels: [],
-        elapsedSec: 0,
-      };
-    }
-    const parsed = JSON.parse(raw) as Partial<StoredGauntletSession>;
-    return {
-      isSignedIn: Boolean(parsed.isSignedIn && parsed.callsign),
-      callsign: typeof parsed.callsign === 'string' ? parsed.callsign : '',
-      completedLevels: Array.isArray(parsed.completedLevels)
-        ? parsed.completedLevels.filter(
-            (n): n is number => typeof n === 'number' && n >= 1 && n <= 10,
-          )
-        : [],
-      elapsedSec:
-        typeof parsed.elapsedSec === 'number' && parsed.elapsedSec >= 0
-          ? Math.floor(parsed.elapsedSec)
-          : 0,
-    };
-  } catch {
-    return {
-      isSignedIn: false,
-      callsign: '',
-      completedLevels: [],
-      elapsedSec: 0,
-    };
-  }
-}
+type ActiveScreen = 'login' | 'home' | 'admin' | ChamberScreenKey;
 
 const CHAMBER_META: Record<
   ActiveScreen,
@@ -65,6 +29,7 @@ const CHAMBER_META: Record<
 > = {
   login: { number: '001', name: 'CRYPTOQUEST' },
   home: { number: '001', name: 'COMMAND HUB' },
+  admin: { number: 'ADM', name: 'ADMIN CONSOLE' },
   morse: { number: '01', name: 'THE CLICHE' },
   level1: { number: '02', name: 'THE COLONY' },
   poem: { number: '03', name: 'THE UNSPOKEN' },
@@ -78,47 +43,41 @@ const CHAMBER_META: Record<
 };
 
 export function App() {
-  const [initialSession] = useState<StoredGauntletSession>(loadInitialSession);
-
+  const [authReady, setAuthReady] = useState(false);
+  const [profile, setProfile] = useState<OperativeProfile | null>(null);
   const [screen, setScreen] = useState<ActiveScreen>('login');
-  const [isSignedIn, setIsSignedIn] = useState<boolean>(
-    initialSession.isSignedIn,
-  );
-  const [operativeCallsign, setOperativeCallsign] = useState<string>(
-    initialSession.callsign,
-  );
-  const [completedLevels, setCompletedLevels] = useState<Set<number>>(
-    () => new Set(initialSession.completedLevels),
-  );
-  const [userElapsedSec, setUserElapsedSec] = useState<number>(
-    initialSession.elapsedSec,
-  );
 
-  // Sync session state to localStorage
-  useEffect(() => {
+  const hydrateProfile = useCallback(async () => {
     try {
-      const payload: StoredGauntletSession = {
-        isSignedIn,
-        callsign: operativeCallsign,
-        completedLevels: Array.from(completedLevels).sort((a, b) => a - b),
-        elapsedSec: userElapsedSec,
-      };
-      window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+      const prof = await fetchOperativeProfile();
+      setProfile(prof);
+      setScreen((prev) => (prev === 'login' ? 'home' : prev));
     } catch {
-      // Ignore storage quota / privacy errors
+      await signOutOperative().catch(() => undefined);
+      setProfile(null);
+      setScreen('login');
     }
-  }, [isSignedIn, operativeCallsign, completedLevels, userElapsedSec]);
+  }, []);
 
-  // Live operative elapsed timer once signed in
   useEffect(() => {
-    if (!isSignedIn) return;
-    const timer = window.setInterval(() => {
-      setUserElapsedSec((s) => s + 1);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [isSignedIn]);
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setProfile(null);
+        setScreen('login');
+        setAuthReady(true);
+        return;
+      }
+      await hydrateProfile();
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, [hydrateProfile]);
 
-  // First unsolved chamber 1..10 (or 10 once all 10 are conquered)
+  const completedLevels = useMemo(
+    () => new Set<number>(profile?.completedLevels ?? []),
+    [profile],
+  );
+
   const currentLevel = useMemo(() => {
     for (let lvl = 1; lvl <= 10; lvl += 1) {
       if (!completedLevels.has(lvl)) return lvl;
@@ -126,39 +85,48 @@ export function App() {
     return 10;
   }, [completedLevels]);
 
-  const markLevelSolved = useCallback((levelNumber: number) => {
-    setCompletedLevels((prev) => {
-      if (prev.has(levelNumber)) return prev;
-      const next = new Set(prev);
-      next.add(levelNumber);
-      return next;
-    });
-  }, []);
+  const isAdmin = profile?.role === 'admin';
+  const operativeCallsign = profile?.displayName.toUpperCase() ?? '';
 
-  // 8-second slow cinematic halftone transition state
+  const applyBackendProgress = useCallback(
+    (levelSolved: number, nextCompleted?: number[], nextCurrent?: number) => {
+      setProfile((prev) => {
+        if (!prev) return prev;
+        const nextSet = new Set(nextCompleted ?? prev.completedLevels);
+        nextSet.add(levelSolved);
+        const sorted = Array.from(nextSet).sort((a, b) => a - b);
+        const computedCurrent =
+          nextCurrent ??
+          (() => {
+            for (let lvl = 1; lvl <= 10; lvl += 1) {
+              if (!nextSet.has(lvl)) return lvl;
+            }
+            return 10;
+          })();
+        return {
+          ...prev,
+          completedLevels: sorted,
+          currentLevel: computedCurrent,
+        };
+      });
+    },
+    [],
+  );
+
   const [transitionId, setTransitionId] = useState(0);
   const [transitionMeta, setTransitionMeta] = useState<{
     number: string;
     name: string;
   }>(CHAMBER_META.morse);
   const pendingScreenRef = useRef<ActiveScreen | null>(null);
-  const pendingCallsignRef = useRef<string | undefined>(undefined);
 
-  const navigateWithTransition = useCallback(
-    (nextScreen: ActiveScreen, nextCallsign?: string) => {
-      pendingScreenRef.current = nextScreen;
-      pendingCallsignRef.current = nextCallsign;
-      setTransitionMeta(CHAMBER_META[nextScreen]);
-      setTransitionId((id) => id + 1);
-    },
-    [],
-  );
+  const navigateWithTransition = useCallback((nextScreen: ActiveScreen) => {
+    pendingScreenRef.current = nextScreen;
+    setTransitionMeta(CHAMBER_META[nextScreen]);
+    setTransitionId((id) => id + 1);
+  }, []);
 
   const handleMidpointSwap = useCallback(() => {
-    if (pendingCallsignRef.current !== undefined) {
-      setOperativeCallsign(pendingCallsignRef.current);
-      pendingCallsignRef.current = undefined;
-    }
     if (pendingScreenRef.current !== null) {
       setScreen(pendingScreenRef.current);
       pendingScreenRef.current = null;
@@ -169,167 +137,170 @@ export function App() {
     setTransitionId(0);
   }, []);
 
-  const handleAuthenticate = useCallback((handle: string) => {
-    setOperativeCallsign(handle);
-    setIsSignedIn(true);
-    setScreen('home');
-  }, []);
-
-  const handleDevSkipLogin = useCallback((handle: string) => {
-    setOperativeCallsign(handle);
-    setIsSignedIn(true);
-    setScreen('home');
-  }, []);
-
-  const handleSignOut = useCallback(() => {
-    setIsSignedIn(false);
+  const handleSignOut = useCallback(async () => {
+    await signOutOperative();
+    setProfile(null);
     setScreen('login');
   }, []);
 
+  if (!authReady) {
+    return (
+      <main className="flex min-h-dvh w-full items-center justify-center bg-[var(--cq-bg-void)]">
+        <div className="cq-mono-slashed text-xs tracking-[0.2em] text-[var(--cq-ink-muted)] uppercase">
+          SYNCHRONIZING CLEARANCE...
+        </div>
+      </main>
+    );
+  }
+
   const renderActiveScreen = () => {
-    // 01 — The Cliche (Multi-Modal Morse Code)
+    if (!profile) {
+      return <LoginScreen onAuthenticate={hydrateProfile} />;
+    }
+
+    if (screen === 'admin' && isAdmin) {
+      return (
+        <AdminScreen
+          callsign={operativeCallsign}
+          onBackToHub={() => navigateWithTransition('home')}
+          onSignOut={handleSignOut}
+        />
+      );
+    }
+
     if (screen === 'morse') {
       return (
         <MorseScreen
           callsign={operativeCallsign}
-          onSolve={() => markLevelSolved(1)}
+          isAdmin={isAdmin}
+          onSolve={(c, cur) => applyBackendProgress(1, c, cur)}
           onExitToLogin={() => navigateWithTransition('home')}
           onProceedNext={() => navigateWithTransition('level1')}
         />
       );
     }
 
-    // 02 — The Colony (Game of Life)
     if (screen === 'level1') {
       return (
         <Level1Screen
           callsign={operativeCallsign}
-          onSolve={() => markLevelSolved(2)}
+          isAdmin={isAdmin}
+          onSolve={(c, cur) => applyBackendProgress(2, c, cur)}
           onExitToLogin={() => navigateWithTransition('home')}
           onProceedNext={() => navigateWithTransition('poem')}
         />
       );
     }
 
-    // 03 — The Unspoken (Poem)
     if (screen === 'poem') {
       return (
         <PoemScreen
           callsign={operativeCallsign}
-          onSolve={() => markLevelSolved(3)}
+          isAdmin={isAdmin}
+          onSolve={(c, cur) => applyBackendProgress(3, c, cur)}
           onExitToLogin={() => navigateWithTransition('home')}
           onProceedNext={() => navigateWithTransition('plot3d')}
         />
       );
     }
 
-    // 04 — The Prism (3D Plot RGB)
     if (screen === 'plot3d') {
       return (
         <Plot3DScreen
           callsign={operativeCallsign}
-          onSolve={() => markLevelSolved(4)}
+          isAdmin={isAdmin}
+          onSolve={(c, cur) => applyBackendProgress(4, c, cur)}
           onExitToLogin={() => navigateWithTransition('home')}
           onProceedNext={() => navigateWithTransition('spectrogram')}
         />
       );
     }
 
-    // 05 — The Dissonance (Audio Spectrogram Subtraction)
     if (screen === 'spectrogram') {
       return (
         <SpectrogramScreen
           callsign={operativeCallsign}
-          onSolve={() => markLevelSolved(5)}
+          isAdmin={isAdmin}
+          onSolve={(c, cur) => applyBackendProgress(5, c, cur)}
           onExitToLogin={() => navigateWithTransition('home')}
           onProceedNext={() => navigateWithTransition('genome')}
         />
       );
     }
 
-    // 06 — The Code (Molecular Biology: Spliced Genome)
     if (screen === 'genome') {
       return (
         <GenomeScreen
           callsign={operativeCallsign}
-          onSolve={() => markLevelSolved(6)}
+          isAdmin={isAdmin}
+          onSolve={(c, cur) => applyBackendProgress(6, c, cur)}
           onExitToLogin={() => navigateWithTransition('home')}
           onProceedNext={() => navigateWithTransition('reedsolomon')}
         />
       );
     }
 
-    // 07 — The Palimpsest (Reed-Solomon Steganography)
     if (screen === 'reedsolomon') {
       return (
         <ReedSolomonScreen
           callsign={operativeCallsign}
-          onSolve={() => markLevelSolved(7)}
+          isAdmin={isAdmin}
+          onSolve={(c, cur) => applyBackendProgress(7, c, cur)}
           onExitToLogin={() => navigateWithTransition('home')}
           onProceedNext={() => navigateWithTransition('lightcone')}
         />
       );
     }
 
-    // 08 — The Afterglow (The Light-Cone Sky)
     if (screen === 'lightcone') {
       return (
         <LightConeScreen
           callsign={operativeCallsign}
-          onSolve={() => markLevelSolved(8)}
+          isAdmin={isAdmin}
+          onSolve={(c, cur) => applyBackendProgress(8, c, cur)}
           onExitToLogin={() => navigateWithTransition('home')}
           onProceedNext={() => navigateWithTransition('julia')}
         />
       );
     }
 
-    // 09 — The Aperture (The Julia Grille)
     if (screen === 'julia') {
       return (
         <JuliaGrilleScreen
           callsign={operativeCallsign}
-          onSolve={() => markLevelSolved(9)}
+          isAdmin={isAdmin}
+          onSolve={(c, cur) => applyBackendProgress(9, c, cur)}
           onExitToLogin={() => navigateWithTransition('home')}
           onProceedNext={() => navigateWithTransition('ouroboros')}
         />
       );
     }
 
-    // 10 — The Ouroboros (Three-Way Polyglot Finale)
     if (screen === 'ouroboros') {
       return (
         <OuroborosScreen
           callsign={operativeCallsign}
-          onSolve={() => markLevelSolved(10)}
+          isAdmin={isAdmin}
+          onSolve={(c, cur) => applyBackendProgress(10, c, cur)}
           onExitToLogin={() => navigateWithTransition('home')}
         />
       );
     }
 
-    // Post-Login Second Screen — Live Leaderboard (left) + Beaming Campaign Progress Hub (right)
-    if (screen === 'home') {
-      return (
-        <HomeScreen
-          callsign={operativeCallsign}
-          completedLevels={completedLevels}
-          currentLevel={currentLevel}
-          userElapsedSec={userElapsedSec}
-          onSignOut={handleSignOut}
-          onSelectChamber={(screenKey) => navigateWithTransition(screenKey)}
-        />
-      );
-    }
-
-    // First Screen — Pre-Login Gateway
     return (
-      <LoginScreen
-        initialCallsign={operativeCallsign}
-        onAuthenticate={handleAuthenticate}
-        onDevSkipLogin={handleDevSkipLogin}
-        onQuickSelectChamber={(screenKey, callsignOverride) => {
-          setIsSignedIn(true);
-          navigateWithTransition(screenKey, callsignOverride);
-        }}
+      <HomeScreen
+        uid={profile.uid}
+        callsign={operativeCallsign}
+        isAdmin={isAdmin}
+        completedLevels={completedLevels}
+        currentLevel={currentLevel}
+        startedAtMs={profile.startedAtMs}
+        completedAtMs={profile.completedAtMs}
+        onSignOut={handleSignOut}
+        onOpenAdmin={
+          isAdmin ? () => navigateWithTransition('admin') : undefined
+        }
+        onSelectChamber={(screenKey) => navigateWithTransition(screenKey)}
       />
     );
   };

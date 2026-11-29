@@ -1,4 +1,10 @@
-import { useCallback, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import {
+  adminDevSolve,
+  adminFetchDevData,
+  fetchChamberData,
+  submitChamberAnswer,
+} from '../firebase/api';
 import {
   ChamberFeedbackOverlay,
   CipherScrambleText,
@@ -16,30 +22,49 @@ import {
   type FlyTargetRequest,
 } from './components/ComplexOrbitPlane';
 import { JuliaOpticalGrille } from './components/JuliaOpticalGrille';
-import {
-  isExtractedMovesAttempt,
-  isValidJuliaAnswer,
-  JULIA_ANSWER,
-  JULIA_TARGETS,
-} from './juliaEngine';
+import { type JuliaTargetSpec, type JuliaThumbnail } from './juliaEngine';
 
 export interface JuliaGrilleScreenProps {
   callsign: string;
+  isAdmin?: boolean;
   onExitToLogin: () => void;
   onProceedNext: () => void;
-  onSolve?: () => void;
+  onSolve?: (completedLevels?: number[], currentLevel?: number) => void;
+}
+
+interface JuliaPublicData {
+  letters: string[];
+  targetThumbnails: JuliaThumbnail[];
+}
+
+interface JuliaPostSolveData {
+  targets: JuliaTargetSpec[];
+  extractedMoves: string;
+}
+
+interface JuliaDevData extends JuliaPostSolveData {
+  passkey: string;
 }
 
 export function JuliaGrilleScreen({
   callsign,
+  isAdmin = false,
   onExitToLogin,
   onProceedNext,
   onSolve,
 }: JuliaGrilleScreenProps) {
+  const [letters, setLetters] = useState<string[]>([]);
+  const [targetThumbnails, setTargetThumbnails] = useState<JuliaThumbnail[]>(
+    [],
+  );
+  const [devTargets, setDevTargets] = useState<JuliaTargetSpec[]>([]);
+  const [extractedMovesHint, setExtractedMovesHint] = useState('');
+  const [solvedPasskey, setSolvedPasskey] = useState('');
+
   const [cPos, setCPos] = useState({ re: -0.18, im: 0.22 });
   const [answer, setAnswer] = useState('');
   const [status, setStatus] = useState<
-    'idle' | 'incomplete_ply' | 'wrong' | 'solved'
+    'idle' | 'submitting' | 'incomplete_ply' | 'wrong' | 'solved'
   >('idle');
   const [feedback, setFeedback] = useState<FeedbackEvent | null>(null);
 
@@ -50,6 +75,30 @@ export function JuliaGrilleScreen({
   const [focusMode, setFocusMode] = useState<HalftoneFocusMode>('idle');
   const [pulseCount, setPulseCount] = useState(0);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetchChamberData<JuliaPublicData, JuliaDevData>(9)
+      .then((res) => {
+        if (cancelled) return;
+        setLetters(res.data.letters);
+        setTargetThumbnails(res.data.targetThumbnails);
+        if (res.alreadySolved && res.postSolveData) {
+          setStatus('solved');
+          setSolvedPasskey(res.postSolveData.passkey);
+          setDevTargets(res.postSolveData.targets);
+          setExtractedMovesHint(res.postSolveData.extractedMoves);
+          setShowMandelbrot(true);
+          setFocusMode('authenticated');
+        }
+      })
+      .catch(() => {
+        // Handled cleanly
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const triggerPulse = useCallback(() => {
     setPulseCount((c) => c + 1);
   }, []);
@@ -59,7 +108,7 @@ export function JuliaGrilleScreen({
   }, []);
 
   const snapToTarget = (idx: number) => {
-    const t = JULIA_TARGETS[idx];
+    const t = devTargets[idx];
     if (!t) return;
     setFlyRequest((prev) => ({
       nonce: (prev?.nonce ?? 0) + 1,
@@ -70,53 +119,86 @@ export function JuliaGrilleScreen({
     triggerPulse();
   };
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (status === 'submitting') return;
     triggerPulse();
+    setStatus('submitting');
 
-    if (isValidJuliaAnswer(answer)) {
-      setStatus('solved');
-      setShowMandelbrot(true);
-      setFocusMode('authenticated');
-      onSolve?.();
-      setFeedback((prev) => ({
-        kind: 'success',
-        nonce: (prev?.nonce ?? 0) + 1,
-        doorNumber: '09',
-        passkey: JULIA_ANSWER,
-      }));
-    } else if (isExtractedMovesAttempt(answer)) {
-      setStatus('incomplete_ply');
-      setFeedback((prev) => ({
-        kind: 'error',
-        nonce: (prev?.nonce ?? 0) + 1,
-        doorNumber: '09',
-        errorLabel: 'SEQUENCE UNFINISHED',
-      }));
-    } else {
+    try {
+      const res = await submitChamberAnswer<JuliaPostSolveData>(9, { answer });
+      if (res.solved && res.passkey) {
+        setStatus('solved');
+        setSolvedPasskey(res.passkey);
+        if (res.postSolveData) {
+          setDevTargets(res.postSolveData.targets);
+          setExtractedMovesHint(res.postSolveData.extractedMoves);
+        }
+        setShowMandelbrot(true);
+        setFocusMode('authenticated');
+        onSolve?.(res.completedLevels, res.currentLevel);
+        setFeedback((prev) => ({
+          kind: 'success',
+          nonce: (prev?.nonce ?? 0) + 1,
+          doorNumber: '09',
+          passkey: res.passkey!,
+        }));
+      } else if (res.code === 'INCOMPLETE_PLY') {
+        setStatus('incomplete_ply');
+        setFeedback((prev) => ({
+          kind: 'error',
+          nonce: (prev?.nonce ?? 0) + 1,
+          doorNumber: '09',
+          errorLabel: 'SEQUENCE UNFINISHED',
+        }));
+      } else {
+        setStatus('wrong');
+        setFeedback((prev) => ({
+          kind: 'error',
+          nonce: (prev?.nonce ?? 0) + 1,
+          doorNumber: '09',
+          errorLabel: res.errorLabel ?? 'INVALID CIPHER',
+        }));
+      }
+    } catch {
       setStatus('wrong');
       setFeedback((prev) => ({
         kind: 'error',
         nonce: (prev?.nonce ?? 0) + 1,
         doorNumber: '09',
-        errorLabel: 'INVALID CIPHER',
+        errorLabel: 'TRANSMISSION ERROR',
       }));
     }
   };
 
-  const handleDevSolve = () => {
-    setAnswer(JULIA_ANSWER);
+  const handleToggleDevInspector = async () => {
+    triggerPulse();
+    if (!devOpen && devTargets.length === 0) {
+      const res = await adminFetchDevData<JuliaDevData>(9);
+      setDevTargets(res.devData.targets);
+      setExtractedMovesHint(res.devData.extractedMoves);
+      setSolvedPasskey((prev) => prev || res.devData.passkey);
+    }
+    setDevOpen((v) => !v);
+  };
+
+  const handleDevSolve = async () => {
+    triggerPulse();
+    const res = await adminDevSolve<JuliaDevData>(9);
+    setAnswer(res.devData.passkey);
+    setSolvedPasskey(res.devData.passkey);
+    setDevTargets(res.devData.targets);
+    setExtractedMovesHint(res.devData.extractedMoves);
     setStatus('solved');
     setShowMandelbrot(true);
     setFocusMode('authenticated');
-    onSolve?.();
+    onSolve?.(res.completedLevels, res.currentLevel);
     setFeedback((prev) => ({
       kind: 'success',
       nonce: (prev?.nonce ?? 0) + 1,
       doorNumber: '09',
-      passkey: JULIA_ANSWER,
+      passkey: res.devData.passkey,
     }));
-    triggerPulse();
   };
 
   return (
@@ -124,7 +206,6 @@ export function JuliaGrilleScreen({
       <ChamberFeedbackOverlay event={feedback} />
 
       <section className="relative flex min-h-dvh w-full flex-col justify-between overflow-hidden bg-[var(--cq-bg-stage)] p-[var(--cq-dossier-pad)]">
-        {/* Subtle Ambient Halftone Field */}
         <HalftoneCanvas
           variant="ambient"
           focusMode={focusMode}
@@ -132,7 +213,6 @@ export function JuliaGrilleScreen({
           className="absolute inset-0 h-full w-full opacity-75"
         />
 
-        {/* Minimal Top Header */}
         <header className="relative z-10 flex flex-col gap-3">
           <div className="flex items-start justify-between gap-4">
             <DotMatrixText
@@ -146,30 +226,31 @@ export function JuliaGrilleScreen({
 
             <div className="flex flex-col items-end gap-2 text-right">
               <div className="cq-mono-slashed flex items-center gap-3 text-[length:var(--cq-text-xs)] tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-mid)] uppercase">
-                <span>{callsign || 'OPR_DEV'}</span>
+                <span>{callsign || 'OPERATIVE'}</span>
                 <span className="text-[var(--cq-ink-faint)]">/</span>
                 <span>09 OF 10</span>
               </div>
 
               <div className="flex flex-wrap items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDevOpen((v) => !v);
-                    triggerPulse();
-                  }}
-                  className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
-                >
-                  {devOpen ? '[DEV: HIDE]' : '[DEV: INSPECTOR]'}
-                </button>
-                {status !== 'solved' && (
-                  <button
-                    type="button"
-                    onClick={handleDevSolve}
-                    className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
-                  >
-                    [DEV: SOLVE]
-                  </button>
+                {isAdmin && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleDevInspector()}
+                      className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
+                    >
+                      {devOpen ? '[DEV: HIDE]' : '[DEV: INSPECTOR]'}
+                    </button>
+                    {status !== 'solved' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDevSolve()}
+                        className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
+                      >
+                        [DEV: SOLVE]
+                      </button>
+                    )}
+                  </>
                 )}
                 <button
                   type="button"
@@ -182,16 +263,17 @@ export function JuliaGrilleScreen({
             </div>
           </div>
 
-          {/* Collapsible Minimal Dev Inspector Bar */}
-          {devOpen && (
+          {isAdmin && devOpen && (
             <div className="flex flex-wrap items-center justify-between gap-2 border border-dashed border-[var(--cq-border-mid)] bg-[var(--cq-bg-panel)] px-3.5 py-2">
               <span className="cq-mono-slashed text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-mid)] uppercase">
-                F2F3 · E7E5 · G2G4 → MATE:{' '}
-                <strong className="text-[var(--cq-ink-pure)]">D8H4</strong> (QH4#)
+                {extractedMovesHint} → MATE:{' '}
+                <strong className="text-[var(--cq-ink-pure)]">
+                  {solvedPasskey}
+                </strong>
               </span>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                {JULIA_TARGETS.map((t, idx) => (
+                {devTargets.map((t, idx) => (
                   <button
                     key={t.id}
                     type="button"
@@ -213,18 +295,21 @@ export function JuliaGrilleScreen({
           )}
         </header>
 
-        {/* Core Two-Column Fractal Instrument + Integrated Inverted Lock */}
         <div className="relative z-10 mx-auto my-5 grid w-full max-w-[1140px] grid-cols-1 items-start gap-8 lg:my-3 lg:grid-cols-[1.12fr_minmax(340px,420px)] lg:gap-10">
-          {/* Left: Blind Complex Plane & Halftone Trail */}
           <ComplexOrbitPlane
             showMandelbrotOverlay={showMandelbrot}
+            targets={devTargets}
             flyRequest={flyRequest}
             onCChange={handleCChange}
           />
 
-          {/* Right: 21x21 Optical Grille + 3 Silhouettes + Stark Inverted Door Lock */}
           <div className="flex flex-col gap-3.5">
-            <JuliaOpticalGrille cRe={cPos.re} cIm={cPos.im} />
+            <JuliaOpticalGrille
+              cRe={cPos.re}
+              cIm={cPos.im}
+              letters={letters}
+              targetThumbnails={targetThumbnails}
+            />
 
             <InvertedVaultCard
               feedback={feedback}
@@ -239,7 +324,7 @@ export function JuliaGrilleScreen({
                     </span>
                     <span className="cq-mono-slashed text-base font-bold text-black">
                       <CipherScrambleText
-                        text={JULIA_ANSWER}
+                        text={solvedPasskey}
                         triggerKey={feedback?.nonce}
                       />
                     </span>
@@ -281,7 +366,12 @@ export function JuliaGrilleScreen({
                       triggerPulse();
                     }}
                   />
-                  <TacticalButton type="submit" inverted rightBadge="UNLOCK →">
+                  <TacticalButton
+                    type="submit"
+                    inverted
+                    isLoading={status === 'submitting'}
+                    rightBadge="UNLOCK →"
+                  >
                     SUBMIT PASSWORD
                   </TacticalButton>
                 </form>
@@ -290,7 +380,6 @@ export function JuliaGrilleScreen({
           </div>
         </div>
 
-        {/* Minimal Footer */}
         <footer className="relative z-10 flex flex-wrap items-end justify-between gap-4">
           <DotMatrixText
             text="THE APERTURE"

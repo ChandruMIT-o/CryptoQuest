@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { INITIAL_SEED_POINTS } from '../gameOfLife';
+import { type GridPoint } from '../gameOfLife';
 
 export interface SeedManifestProps {
+  seedPoints: readonly GridPoint[];
   showSeedGhost: boolean;
   onToggleSeedGhost: () => void;
 }
@@ -10,15 +11,14 @@ export interface SeedManifestProps {
  * Minimalist t=0 coordinate manifest with one-click copy for puzzle solvers.
  */
 export function SeedManifest({
+  seedPoints,
   showSeedGhost,
   onToggleSeedGhost,
 }: SeedManifestProps) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
-    const formatted = JSON.stringify(
-      INITIAL_SEED_POINTS.map((p) => [p.x, p.y]),
-    );
+    const formatted = JSON.stringify(seedPoints.map((p) => [p.x, p.y]));
     try {
       await navigator.clipboard.writeText(formatted);
       setCopied(true);
@@ -44,14 +44,15 @@ export function SeedManifest({
       </div>
 
       <div className="cq-mono-slashed grid grid-cols-2 gap-x-4 gap-y-1.5 text-[length:var(--cq-text-xs)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-mid)]">
-        {INITIAL_SEED_POINTS.map((pt) => (
+        {seedPoints.map((pt) => (
           <div
             key={`${pt.x}-${pt.y}`}
             className="flex items-center justify-between border-b border-[var(--cq-border-subtle)]/50 pb-1"
           >
             <span className="text-[var(--cq-ink-faint)]">•</span>
             <span>
-              ({pt.x.toString().padStart(2, '0')}, {pt.y.toString().padStart(2, '0')})
+              ({pt.x.toString().padStart(2, '0')},{' '}
+              {pt.y.toString().padStart(2, '0')})
             </span>
           </div>
         ))}

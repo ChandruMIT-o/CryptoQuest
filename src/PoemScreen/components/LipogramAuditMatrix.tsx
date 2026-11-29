@@ -2,32 +2,42 @@ import { useMemo } from 'react';
 import {
   ALPHABET_CHARS,
   getStanzaLetterSet,
-  POEM_STANZAS,
+  type PoemStanza,
 } from '../poemData';
 
+export interface LipogramAuditMatrixProps {
+  stanzas: readonly PoemStanza[];
+  omittedLetters: readonly string[];
+}
+
 /**
- * Post-solve / [DEV: LEXICON] 6x26 Halftone Absence Matrix.
- * Visually proves that each stanza contains 25/26 letters and omits exactly one.
+ * Post-solve / Admin 6x26 Halftone Absence Matrix.
  */
-export function LipogramAuditMatrix() {
+export function LipogramAuditMatrix({
+  stanzas,
+  omittedLetters,
+}: LipogramAuditMatrixProps) {
   const rows = useMemo(
     () =>
-      POEM_STANZAS.map((stanza) => ({
+      stanzas.map((stanza, idx) => ({
         stanza,
+        omitted: omittedLetters[idx] ?? '?',
         present: getStanzaLetterSet(stanza),
       })),
-    [],
+    [stanzas, omittedLetters],
   );
 
   return (
     <div className="border border-[var(--cq-border-subtle)] bg-[var(--cq-bg-panel)] p-3.5 select-none">
       <div className="cq-mono-slashed mb-2.5 flex items-center justify-between border-b border-[var(--cq-border-subtle)] pb-2 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-muted)] uppercase">
         <span>LEXICON AUDIT // 25 OF 26 PER STANZA</span>
-        <span className="text-[var(--cq-ink-pure)]">A · B · S · E · N · T</span>
+        <span className="text-[var(--cq-ink-pure)]">
+          {omittedLetters.join(' · ')}
+        </span>
       </div>
 
       <div className="flex flex-col gap-1.5 overflow-x-auto">
-        {rows.map(({ stanza, present }) => (
+        {rows.map(({ stanza, omitted, present }) => (
           <div
             key={stanza.index}
             className="grid min-w-[480px] grid-cols-[28px_repeat(26,minmax(0,1fr))_28px] items-center gap-1"
@@ -56,7 +66,7 @@ export function LipogramAuditMatrix() {
             })}
 
             <span className="cq-mono-slashed text-right text-[10px] font-semibold text-[var(--cq-ink-pure)]">
-              [{stanza.omittedLetter}]
+              [{omitted}]
             </span>
           </div>
         ))}

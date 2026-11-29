@@ -1,12 +1,17 @@
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type FormEvent,
 } from 'react';
+import {
+  adminDevSolve,
+  adminFetchDevData,
+  fetchChamberData,
+  submitChamberAnswer,
+} from '../firebase/api';
 import {
   ChamberFeedbackOverlay,
   CipherScrambleText,
@@ -22,18 +27,27 @@ import {
 import { BouncingBallStage } from './components/BouncingBallStage';
 import { MorseDevMatrix } from './components/MorseDevMatrix';
 import {
-  compileMorseTimeline,
   CURSOR_DATA_URIS,
-  isValidMorseAnswer,
-  MORSE_ANSWER,
+  type CompiledTimeline,
+  type MorseChannelSpec,
   type MorseSymbol,
 } from './morseConfig';
 
 export interface MorseScreenProps {
   callsign: string;
-  onSolve?: () => void;
+  isAdmin?: boolean;
+  onSolve?: (completedLevels?: number[], currentLevel?: number) => void;
   onExitToLogin: () => void;
   onProceedNext: () => void;
+}
+
+interface MorsePostSolveData {
+  channels: MorseChannelSpec[];
+}
+
+interface MorseDevData {
+  passkey: string;
+  channels: MorseChannelSpec[];
 }
 
 const DEFAULT_DOC_TITLE = 'CRYPTOQUEST // № 001 — ACCESS TERMINAL';
@@ -49,21 +63,26 @@ function safeReplaceUrl(url: string) {
 
 export function MorseScreen({
   callsign,
+  isAdmin = false,
   onSolve,
   onExitToLogin,
   onProceedNext,
 }: MorseScreenProps) {
+  const [timeline, setTimeline] = useState<CompiledTimeline | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [answer, setAnswer] = useState('');
-  const [status, setStatus] = useState<'idle' | 'wrong' | 'solved'>('idle');
+  const [solvedPasskey, setSolvedPasskey] = useState('');
+  const [channels, setChannels] = useState<MorseChannelSpec[] | null>(null);
+  const [status, setStatus] = useState<
+    'idle' | 'submitting' | 'wrong' | 'solved'
+  >('idle');
   const [feedback, setFeedback] = useState<FeedbackEvent | null>(null);
   const [showDecoder, setShowDecoder] = useState(false);
 
-  // Starts idle — player explicitly initiates each single-pass transmission
   const [isTransmitting, setIsTransmitting] = useState(false);
   const [txNonce, setTxNonce] = useState(0);
   const [speedMultiplier, setSpeedMultiplier] = useState<1 | 0.7>(1);
 
-  // Live reactive signal states driven by the 6-channel Morse clock
   const [activeSlotIndex, setActiveSlotIndex] = useState<number | null>(null);
   const [activeSymbolIndex, setActiveSymbolIndex] = useState<number | null>(
     null,
@@ -84,7 +103,29 @@ export function MorseScreen({
   const beepGainRef = useRef<GainNode | null>(null);
   const isBeepingRef = useRef(false);
 
-  const timeline = useMemo(() => compileMorseTimeline(null), []);
+  useEffect(() => {
+    let cancelled = false;
+    fetchChamberData<CompiledTimeline, MorseDevData>(1)
+      .then((res) => {
+        if (cancelled) return;
+        setTimeline(res.data);
+        if (res.alreadySolved && res.postSolveData) {
+          setStatus('solved');
+          setSolvedPasskey(res.postSolveData.passkey);
+          setChannels(res.postSolveData.channels);
+          setFocusMode('authenticated');
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLoadError(
+          err instanceof Error ? err.message : 'FAILED TO LOAD CHAMBER 01',
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const triggerPulse = useCallback(() => {
     setPulseCount((c) => c + 1);
@@ -137,7 +178,6 @@ export function MorseScreen({
     setBallBounceState(null);
   }, [clearBrowserSideEffects]);
 
-  // Set clean idle document title on mount & clean up browser side effects on unmount
   useEffect(() => {
     document.title = IDLE_LEVEL_TITLE;
     return () => {
@@ -151,9 +191,8 @@ export function MorseScreen({
     };
   }, []);
 
-  // Single-Pass (Non-Looping) 6-Modality Synchronization Engine
   useEffect(() => {
-    if (!isTransmitting) {
+    if (!isTransmitting || !timeline) {
       clearBrowserSideEffects();
       return;
     }
@@ -166,7 +205,6 @@ export function MorseScreen({
     const tick = (nowMs: number) => {
       const scaledElapsed = (nowMs - originMs) * speedMultiplier;
 
-      // Stop automatically once the single pass finishes — no looping!
       if (scaledElapsed >= timeline.totalDurationMs) {
         setIsTransmitting(false);
         resetAllChannelOutputs();
@@ -194,20 +232,16 @@ export function MorseScreen({
       setActiveSlotIndex(currentSlot);
       setActiveSymbolIndex(activeEvent ? activeEvent.symbolIndex : null);
 
-      // 1. Page Blink
       setPageBlinkSymbol(
         activeEvent?.modality === 'page_blink' ? activeEvent.symbol : null,
       );
 
-      // 2. Cursor Morph
       setCursorSymbol(
         activeEvent?.modality === 'cursor_morph' ? activeEvent.symbol : null,
       );
 
-      // 3. CW 740Hz Audio Tone
       setAudioTone(activeEvent?.modality === 'audio_beep');
 
-      // 4. document.title (zero step/channel text indicator!)
       const nextTitle =
         activeEvent?.modality === 'doc_title'
           ? activeEvent.symbol === '.'
@@ -219,7 +253,6 @@ export function MorseScreen({
         document.title = nextTitle;
       }
 
-      // 5. Kinetic Bouncing Ball
       if (activeEvent?.modality === 'ball_bounce') {
         const progress =
           (scaledElapsed - activeEvent.startMs) /
@@ -229,7 +262,6 @@ export function MorseScreen({
         setBallBounceState(null);
       }
 
-      // 6. URL Address Hash ONLY (no container border or favicon changes!)
       if (activeEvent?.modality === 'url_hash') {
         const targetHash = activeEvent.symbol === '.' ? '#[dot]' : '#[dash]';
         if (lastHash !== targetHash) {
@@ -260,6 +292,7 @@ export function MorseScreen({
   ]);
 
   const handleToggleTransmit = () => {
+    if (!timeline) return;
     ensureAudioUnlocked();
     if (isTransmitting) {
       setIsTransmitting(false);
@@ -271,51 +304,79 @@ export function MorseScreen({
     triggerPulse();
   };
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (status === 'submitting') return;
     ensureAudioUnlocked();
     triggerPulse();
+    setStatus('submitting');
 
-    if (isValidMorseAnswer(answer)) {
-      setStatus('solved');
-      setShowDecoder(true);
-      setFocusMode('authenticated');
-      onSolve?.();
-      setFeedback((prev) => ({
-        kind: 'success',
-        nonce: (prev?.nonce ?? 0) + 1,
-        doorNumber: '01',
-        passkey: MORSE_ANSWER,
-      }));
-    } else {
+    try {
+      const res = await submitChamberAnswer<MorsePostSolveData>(1, { answer });
+      if (res.solved && res.passkey) {
+        setStatus('solved');
+        setSolvedPasskey(res.passkey);
+        if (res.postSolveData?.channels) {
+          setChannels(res.postSolveData.channels);
+        }
+        setShowDecoder(true);
+        setFocusMode('authenticated');
+        onSolve?.(res.completedLevels, res.currentLevel);
+        setFeedback((prev) => ({
+          kind: 'success',
+          nonce: (prev?.nonce ?? 0) + 1,
+          doorNumber: '01',
+          passkey: res.passkey!,
+        }));
+      } else {
+        setStatus('wrong');
+        setFeedback((prev) => ({
+          kind: 'error',
+          nonce: (prev?.nonce ?? 0) + 1,
+          doorNumber: '01',
+          errorLabel: res.errorLabel ?? 'INVALID CIPHER',
+        }));
+      }
+    } catch {
       setStatus('wrong');
       setFeedback((prev) => ({
         kind: 'error',
         nonce: (prev?.nonce ?? 0) + 1,
         doorNumber: '01',
-        errorLabel: 'INVALID CIPHER',
+        errorLabel: 'TRANSMISSION ERROR',
       }));
     }
   };
 
-  const handleDevSolve = () => {
+  const handleToggleDevDecoder = async () => {
     ensureAudioUnlocked();
-    setAnswer(MORSE_ANSWER);
+    triggerPulse();
+    if (!showDecoder && !channels) {
+      const res = await adminFetchDevData<MorseDevData>(1);
+      setChannels(res.devData.channels);
+    }
+    setShowDecoder((v) => !v);
+  };
+
+  const handleDevSolve = async () => {
+    ensureAudioUnlocked();
+    triggerPulse();
+    const res = await adminDevSolve<MorseDevData>(1);
+    setAnswer(res.devData.passkey);
+    setSolvedPasskey(res.devData.passkey);
+    setChannels(res.devData.channels);
     setStatus('solved');
     setShowDecoder(true);
     setFocusMode('authenticated');
-    onSolve?.();
+    onSolve?.(res.completedLevels, res.currentLevel);
     setFeedback((prev) => ({
       kind: 'success',
       nonce: (prev?.nonce ?? 0) + 1,
       doorNumber: '01',
-      passkey: MORSE_ANSWER,
+      passkey: res.devData.passkey,
     }));
-    triggerPulse();
   };
 
-  // Throughout Step 02 (activeSlotIndex === 1), force custom cursor over buttons/inputs too
-  // so hovering the Transmit button still clearly displays crosshair -> DOT -> crosshair -> DASH!
   const isInCursorSlot = isTransmitting && activeSlotIndex === 1;
   const stageCursor =
     cursorSymbol === '.'
@@ -350,7 +411,6 @@ export function MorseScreen({
               : 'bg-[var(--cq-bg-stage)]'
         }`}
       >
-        {/* Channel 01 Page Luminance Flash Veil */}
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute inset-0 z-0 bg-[var(--cq-ink-pure)] transition-opacity duration-75 ${
@@ -358,7 +418,6 @@ export function MorseScreen({
           }`}
         />
 
-        {/* Subtle Ambient Halftone Field */}
         <HalftoneCanvas
           variant="ambient"
           focusMode={focusMode}
@@ -366,7 +425,6 @@ export function MorseScreen({
           className="absolute inset-0 h-full w-full opacity-80"
         />
 
-        {/* Minimal Top Header */}
         <header className="relative z-10 flex items-start justify-between gap-4">
           <DotMatrixText
             text="01"
@@ -379,31 +437,31 @@ export function MorseScreen({
 
           <div className="flex flex-col items-end gap-2 text-right">
             <div className="cq-mono-slashed flex items-center gap-3 text-[length:var(--cq-text-xs)] tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-mid)] uppercase">
-              <span>{callsign || 'OPR_DEV'}</span>
+              <span>{callsign || 'OPERATIVE'}</span>
               <span className="text-[var(--cq-ink-faint)]">/</span>
               <span>01 OF 10</span>
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  ensureAudioUnlocked();
-                  setShowDecoder((v) => !v);
-                  triggerPulse();
-                }}
-                className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
-              >
-                {showDecoder ? '[DEV: HIDE MATRIX]' : '[DEV: DECODER]'}
-              </button>
-              {status !== 'solved' && (
-                <button
-                  type="button"
-                  onClick={handleDevSolve}
-                  className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
-                >
-                  [DEV: SOLVE]
-                </button>
+              {isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleDevDecoder()}
+                    className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
+                  >
+                    {showDecoder ? '[DEV: HIDE MATRIX]' : '[DEV: DECODER]'}
+                  </button>
+                  {status !== 'solved' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDevSolve()}
+                      className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
+                    >
+                      [DEV: SOLVE]
+                    </button>
+                  )}
+                </>
               )}
               <button
                 type="button"
@@ -416,29 +474,33 @@ export function MorseScreen({
           </div>
         </header>
 
-        {/* Core Workspace */}
         <div className="relative z-10 mx-auto my-6 grid w-full max-w-[980px] grid-cols-1 items-center gap-8 lg:my-4 lg:grid-cols-[1.38fr_minmax(300px,360px)] lg:gap-10">
-          {/* Left: Kinetic Bouncing Halftone Sphere (+ optional Dev Decoder Matrix) */}
           <div className="flex flex-col gap-3">
-            <BouncingBallStage
-              isTransmitting={isTransmitting}
-              ballBounceState={ballBounceState}
-              speedMultiplier={speedMultiplier}
-              onToggleTransmit={handleToggleTransmit}
-              onToggleSpeed={() =>
-                setSpeedMultiplier((s) => (s === 1 ? 0.7 : 1))
-              }
-            />
+            {loadError ? (
+              <div className="cq-mono-slashed border border-white/40 bg-black p-6 text-xs tracking-[0.16em] text-white uppercase">
+                // {loadError}
+              </div>
+            ) : (
+              <BouncingBallStage
+                isTransmitting={isTransmitting}
+                ballBounceState={ballBounceState}
+                speedMultiplier={speedMultiplier}
+                onToggleTransmit={handleToggleTransmit}
+                onToggleSpeed={() =>
+                  setSpeedMultiplier((s) => (s === 1 ? 0.7 : 1))
+                }
+              />
+            )}
 
-            {showDecoder && (
+            {showDecoder && channels && (
               <MorseDevMatrix
+                channels={channels}
                 activeSlotIndex={isTransmitting ? activeSlotIndex : null}
                 activeSymbolIndex={isTransmitting ? activeSymbolIndex : null}
               />
             )}
           </div>
 
-          {/* Right: Stark Inverted Door Passkey Vault */}
           <InvertedVaultCard feedback={feedback} isSolved={status === 'solved'}>
             {status === 'solved' ? (
               <div className="flex flex-col gap-4 p-6">
@@ -448,11 +510,22 @@ export function MorseScreen({
                   </div>
                   <div className="cq-mono-slashed mt-1 text-[length:var(--cq-text-lg)] font-bold tracking-[var(--cq-tracking-mono)] text-black uppercase">
                     <CipherScrambleText
-                      text={MORSE_ANSWER}
+                      text={solvedPasskey}
                       triggerKey={feedback?.nonce}
                     />
                   </div>
                 </div>
+
+                {channels && (
+                  <TacticalButton
+                    type="button"
+                    variant="ghost"
+                    inverted
+                    onClick={() => setShowDecoder((v) => !v)}
+                  >
+                    {showDecoder ? 'HIDE CHANNEL MATRIX' : 'VIEW CHANNEL MATRIX'}
+                  </TacticalButton>
+                )}
 
                 <TacticalButton
                   type="button"
@@ -486,7 +559,12 @@ export function MorseScreen({
                   }}
                 />
 
-                <TacticalButton type="submit" inverted rightBadge="UNLOCK →">
+                <TacticalButton
+                  type="submit"
+                  inverted
+                  isLoading={status === 'submitting'}
+                  rightBadge="UNLOCK →"
+                >
                   SUBMIT PASSWORD
                 </TacticalButton>
               </form>
@@ -494,7 +572,6 @@ export function MorseScreen({
           </InvertedVaultCard>
         </div>
 
-        {/* Minimal Footer */}
         <footer className="relative z-10 flex flex-wrap items-end justify-between gap-4">
           <DotMatrixText
             text="THE CLICHE"

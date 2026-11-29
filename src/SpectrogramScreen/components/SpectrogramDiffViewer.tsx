@@ -1,16 +1,36 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { THEME_TOKENS } from '../../shared';
-import { getComputedSpectrograms } from '../audioSynth';
+import {
+  computeSpectrogramFromPcm,
+  decodeStereoWavBase64,
+  type SpectrogramPublicPayload,
+} from '../audioSynth';
 
 type SpecMode = 'diff' | 'left' | 'right';
 
+export interface SpectrogramDiffViewerProps {
+  interceptData: SpectrogramPublicPayload;
+}
+
 /**
- * Real STFT halftone spectrogram analyzer computed directly from the stereo PCM audio.
- * Demonstrates how CH.L and CH.R individually conceal the signal inside radar clutter,
- * while (L - R) cancels all background noise to reveal 'PHANTOM'.
+ * Real STFT halftone spectrogram analyzer computed directly from the fetched stereo WAV.
  */
-export function SpectrogramDiffViewer() {
-  const spec = useMemo(() => getComputedSpectrograms(), []);
+export function SpectrogramDiffViewer({
+  interceptData,
+}: SpectrogramDiffViewerProps) {
+  const spec = useMemo(() => {
+    const decoded = decodeStereoWavBase64(
+      interceptData.wavBase64,
+      interceptData.sampleRate,
+      interceptData.durationSec,
+    );
+    return computeSpectrogramFromPcm(
+      decoded.leftPcm,
+      decoded.rightPcm,
+      decoded.sampleRate,
+    );
+  }, [interceptData]);
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [mode, setMode] = useState<SpecMode>('diff');
 
@@ -51,7 +71,6 @@ export function SpectrogramDiffViewer() {
       const [midR, midG, midB] = THEME_TOKENS.rgb.inkMid;
 
       for (let fr = 0; fr < spec.freqRows; fr++) {
-        // Flip vertically so high frequencies sit at top of canvas
         const py = padY + (spec.freqRows - 1 - fr + 0.5) * cellH;
         for (let tc = 0; tc < spec.timeCols; tc++) {
           const val = data[fr * spec.timeCols + tc];
@@ -87,7 +106,12 @@ export function SpectrogramDiffViewer() {
     <div className="flex w-full flex-col gap-2.5 select-none">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="cq-mono-slashed text-[length:var(--cq-text-xs)] tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-pure)] uppercase">
-          STFT SPECTROGRAM // {mode === 'diff' ? 'S(L) − S(R)' : mode === 'left' ? 'S(LEFT)' : 'S(RIGHT)'}
+          STFT SPECTROGRAM //{' '}
+          {mode === 'diff'
+            ? 'S(L) − S(R)'
+            : mode === 'left'
+              ? 'S(LEFT)'
+              : 'S(RIGHT)'}
         </span>
 
         <div className="flex items-center gap-1">

@@ -1,17 +1,23 @@
 import { useState } from 'react';
 import {
   deriveVaultKeyFromNine,
-  GAUNTLET_NINE_KEYS,
-  OUROBOROS_FINAL_ANSWER,
+  type GauntletStageSummary,
 } from '../ouroborosConfig';
 
+export interface PolyglotAnatomyInspectorProps {
+  nineKeys: readonly GauntletStageSummary[];
+  finalAnswer: string;
+}
+
 /**
- * Developer / Post-Solve Polyglot Inspector showing the 3-face byte structure
- * (.png + .html + .zip), live 9-Key Machine simulator, and derived 16-char ZIP key.
+ * Admin / Post-Solve Polyglot Inspector hydrated exclusively from backend data.
  */
-export function PolyglotAnatomyInspector() {
+export function PolyglotAnatomyInspector({
+  nineKeys,
+  finalAnswer,
+}: PolyglotAnatomyInspectorProps) {
   const [slots, setSlots] = useState<string[]>(() =>
-    GAUNTLET_NINE_KEYS.map((s) => s.canonicalKey),
+    nineKeys.map((s) => s.canonicalKey),
   );
   const [copiedKey, setCopiedKey] = useState(false);
 
@@ -30,7 +36,6 @@ export function PolyglotAnatomyInspector() {
 
   return (
     <div className="flex w-full flex-col gap-3 select-none">
-      {/* 3-Face Byte Architecture Strip */}
       <div className="grid grid-cols-3 gap-2">
         <div className="border border-[var(--cq-border-subtle)] bg-[var(--cq-bg-panel)] p-2.5">
           <div className="cq-mono-slashed text-[10px] font-semibold text-[var(--cq-ink-pure)]">
@@ -53,12 +58,11 @@ export function PolyglotAnatomyInspector() {
             03 // .ZIP
           </div>
           <div className="cq-mono-slashed mt-0.5 text-[9px] text-[var(--cq-ink-muted)]">
-            ENCRYPTED CROWN.TXT ({OUROBOROS_FINAL_ANSWER})
+            ENCRYPTED CROWN.TXT ({finalAnswer})
           </div>
         </div>
       </div>
 
-      {/* Embedded 9-Key Machine Preview */}
       <div className="border border-[var(--cq-ink-pure)] bg-black p-4">
         <div className="cq-mono-slashed mb-3 flex items-center justify-between border-b border-[var(--cq-border-subtle)] pb-2 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-label)] uppercase">
           <span className="text-[var(--cq-ink-pure)]">
@@ -66,9 +70,7 @@ export function PolyglotAnatomyInspector() {
           </span>
           <button
             type="button"
-            onClick={() =>
-              setSlots(GAUNTLET_NINE_KEYS.map((s) => s.canonicalKey))
-            }
+            onClick={() => setSlots(nineKeys.map((s) => s.canonicalKey))}
             className="cursor-pointer text-[var(--cq-ink-mid)] hover:text-[var(--cq-ink-pure)]"
           >
             [FILL CANONICAL]
@@ -76,7 +78,7 @@ export function PolyglotAnatomyInspector() {
         </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          {GAUNTLET_NINE_KEYS.map((stage, idx) => (
+          {nineKeys.map((stage, idx) => (
             <div
               key={stage.door}
               className="border border-[var(--cq-border-subtle)] bg-[var(--cq-bg-void)] p-2"
@@ -86,7 +88,7 @@ export function PolyglotAnatomyInspector() {
               </div>
               <input
                 type="text"
-                value={slots[idx]}
+                value={slots[idx] ?? ''}
                 onChange={(e) => {
                   const next = [...slots];
                   next[idx] = e.target.value;

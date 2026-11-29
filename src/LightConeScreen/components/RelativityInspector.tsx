@@ -1,22 +1,49 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { THEME_TOKENS } from '../../shared';
 import {
-  CONSTELLATION_STROKES,
-  STAR_RECORDS,
-  TRUE_EMISSION_EPOCH_SEC,
+  SPEED_OF_LIGHT_LS_PER_SEC,
+  type ConstellationStroke,
+  type StarCatalogEntry,
 } from '../starCatalog';
 
+export interface RelativityInspectorProps {
+  stars: readonly StarCatalogEntry[];
+  trueEmissionEpochSec: number;
+  signalStarIds: readonly string[];
+  constellationStrokes: readonly ConstellationStroke[];
+}
+
 /**
- * Post-solve / [DEV: LIGHT-CONE] Relativistic Simultaneity Reconstructor.
- * 1. Displays the t_emit = t_obs - d/c histogram with its towering spike at T* = 3.50s.
- * 2. Projects only the simultaneous T* stars onto the sky plane (x/z, y/z) to reveal 'ZENITH'.
+ * Post-solve / Admin Relativistic Simultaneity Reconstructor.
  */
-export function RelativityInspector() {
+export function RelativityInspector({
+  stars,
+  trueEmissionEpochSec,
+  signalStarIds,
+  constellationStrokes,
+}: RelativityInspectorProps) {
   const skyCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [filterSimultaneous, setFilterSimultaneous] = useState(true);
   const [showLines, setShowLines] = useState(true);
 
-  // Compute 96-bin high-resolution histogram of t_emit across [-15s .. +17s]
+  const signalIdSet = useMemo(() => new Set(signalStarIds), [signalStarIds]);
+
+  const enrichedStars = useMemo(
+    () =>
+      stars.map((s) => {
+        const dist = Math.hypot(s.x_ls, s.y_ls, s.z_ls);
+        const tEmitSec = s.t_obs_s - dist / SPEED_OF_LIGHT_LS_PER_SEC;
+        return {
+          ...s,
+          tEmitSec,
+          skyU: s.x_ls / s.z_ls,
+          skyV: s.y_ls / s.z_ls,
+          isSignal: signalIdSet.has(s.id),
+        };
+      }),
+    [stars, signalIdSet],
+  );
+
   const histogram = useMemo(() => {
     const minT = -15;
     const maxT = 17;
@@ -25,7 +52,7 @@ export function RelativityInspector() {
     let peakCount = 1;
     let spikeBin = 0;
 
-    for (const st of STAR_RECORDS) {
+    for (const st of enrichedStars) {
       const ratio = (st.tEmitSec - minT) / (maxT - minT);
       const b = Math.max(0, Math.min(binCount - 1, Math.floor(ratio * binCount)));
       bins[b] += 1;
@@ -35,12 +62,9 @@ export function RelativityInspector() {
       }
     }
     return { bins, peakCount, spikeBin };
-  }, []);
+  }, [enrichedStars]);
 
-  const signalCount = useMemo(
-    () => STAR_RECORDS.filter((s) => s.isSimultaneousSignal).length,
-    [],
-  );
+  const signalCount = signalStarIds.length;
 
   useEffect(() => {
     const canvas = skyCanvasRef.current;
@@ -64,21 +88,25 @@ export function RelativityInspector() {
       const scaleY = height * 1.38;
       const [pureR, pureG, pureB] = THEME_TOKENS.rgb.inkPure;
 
-      // Optional constellation guide lines connecting simultaneous T* rays
       if (filterSimultaneous && showLines) {
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        for (const seg of CONSTELLATION_STROKES) {
-          ctx.moveTo(width * 0.5 + seg.u1 * scaleX, height * 0.5 - seg.v1 * scaleY);
-          ctx.lineTo(width * 0.5 + seg.u2 * scaleX, height * 0.5 - seg.v2 * scaleY);
+        for (const seg of constellationStrokes) {
+          ctx.moveTo(
+            width * 0.5 + seg.u1 * scaleX,
+            height * 0.5 - seg.v1 * scaleY,
+          );
+          ctx.lineTo(
+            width * 0.5 + seg.u2 * scaleX,
+            height * 0.5 - seg.v2 * scaleY,
+          );
         }
         ctx.stroke();
       }
 
-      for (const st of STAR_RECORDS) {
-        const isSig =
-          Math.abs(st.tEmitSec - TRUE_EMISSION_EPOCH_SEC) < 0.05;
+      for (const st of enrichedStars) {
+        const isSig = st.isSignal;
         if (filterSimultaneous && !isSig) continue;
 
         const sx = width * 0.5 + st.skyU * scaleX;
@@ -100,14 +128,13 @@ export function RelativityInspector() {
     const ro = new ResizeObserver(render);
     ro.observe(canvas);
     return () => ro.disconnect();
-  }, [filterSimultaneous, showLines]);
+  }, [enrichedStars, constellationStrokes, filterSimultaneous, showLines]);
 
   return (
     <div className="flex w-full flex-col gap-3 select-none">
-      {/* Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="cq-mono-slashed text-[length:var(--cq-text-xs)] tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-pure)] uppercase">
-          t_emit = t_obs − d/c // T* = {TRUE_EMISSION_EPOCH_SEC.toFixed(2)}S
+          t_emit = t_obs − d/c // T* = {trueEmissionEpochSec.toFixed(2)}S
         </span>
 
         <div className="flex items-center gap-1.5">
@@ -122,7 +149,7 @@ export function RelativityInspector() {
           >
             {filterSimultaneous
               ? `ISOLATE T* (${signalCount})`
-              : `ALL ${STAR_RECORDS.length} STARS`}
+              : `ALL ${stars.length} STARS`}
           </button>
           {filterSimultaneous && (
             <button
@@ -136,7 +163,6 @@ export function RelativityInspector() {
         </div>
       </div>
 
-      {/* Sky Tangent Plane (x/z, y/z) Projection */}
       <div className="relative h-[clamp(260px,42dvh,480px)] w-full border border-[var(--cq-ink-pure)] bg-black">
         <canvas ref={skyCanvasRef} className="h-full w-full" />
         <span className="cq-mono-slashed pointer-events-none absolute right-3 bottom-2 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase">
@@ -144,12 +170,11 @@ export function RelativityInspector() {
         </span>
       </div>
 
-      {/* Emission Epoch Histogram */}
       <div className="border border-[var(--cq-border-subtle)] bg-[var(--cq-bg-panel)] p-3">
         <div className="cq-mono-slashed mb-2 flex items-center justify-between text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase">
           <span>EMISSION HISTOGRAM N(t_emit)</span>
           <span className="text-[var(--cq-ink-pure)]">
-            SPIKE @ T* = +3.50S ({signalCount} STARS)
+            SPIKE @ T* = +{trueEmissionEpochSec.toFixed(2)}S ({signalCount} STARS)
           </span>
         </div>
 
@@ -160,7 +185,10 @@ export function RelativityInspector() {
           }}
         >
           {histogram.bins.map((count, idx) => {
-            const hPct = Math.max(4, Math.round((count / histogram.peakCount) * 100));
+            const hPct = Math.max(
+              4,
+              Math.round((count / histogram.peakCount) * 100),
+            );
             const isSpike = idx === histogram.spikeBin;
             return (
               <div

@@ -1,23 +1,25 @@
 import { useState } from 'react';
-import { GENOME_SEQUENCE, getSegmentAtBase } from '../genomeData';
+import { getSegmentAtBase, type GenomeSegment } from '../genomeData';
 
 export interface GenomeSequenceMatrixProps {
-  /** When true (post-solve or [DEV: SPLICE VIEW]), reveals UTRs, GT..AG introns, and exons */
+  sequence: string;
+  segments: readonly GenomeSegment[] | null;
   revealSpliceMap: boolean;
 }
 
 /**
- * 12x12 (144-bp) tactile nucleotide matrix with GenBank-style row indices,
- * click-to-scratch base dimming for manual solving, and one-click FASTA/raw copy.
+ * 12x12 (144-bp) tactile nucleotide matrix with GenBank-style row indices.
  */
 export function GenomeSequenceMatrix({
+  sequence,
+  segments,
   revealSpliceMap,
 }: GenomeSequenceMatrixProps) {
   const [scratched, setScratched] = useState<Set<number>>(() => new Set());
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const bases = GENOME_SEQUENCE.split('');
+  const bases = sequence.split('');
   const colsPerRow = 12;
   const rowsCount = Math.ceil(bases.length / colsPerRow);
 
@@ -33,7 +35,7 @@ export function GenomeSequenceMatrix({
 
   const handleCopySequence = async () => {
     try {
-      await navigator.clipboard.writeText(GENOME_SEQUENCE);
+      await navigator.clipboard.writeText(sequence);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
@@ -42,14 +44,13 @@ export function GenomeSequenceMatrix({
   };
 
   const inspectedIdx = hoveredIdx ?? 0;
-  const inspectedSeg = getSegmentAtBase(inspectedIdx);
+  const inspectedSeg = segments ? getSegmentAtBase(segments, inspectedIdx) : null;
 
   return (
     <div className="flex w-full flex-col gap-2.5 select-none">
-      {/* Top Specimen Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="cq-mono-slashed text-[length:var(--cq-text-xs)] tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-mid)] uppercase">
-          5&apos; STRAND // {GENOME_SEQUENCE.length} BP
+          5&apos; STRAND // {sequence.length} BP
         </span>
 
         <div className="flex items-center gap-1.5">
@@ -72,7 +73,6 @@ export function GenomeSequenceMatrix({
         </div>
       </div>
 
-      {/* Framed 12x12 Nucleotide Matrix */}
       <div
         onPointerLeave={() => setHoveredIdx(null)}
         className="relative border border-[var(--cq-border-mid)] bg-black p-3 sm:p-4"
@@ -104,7 +104,6 @@ export function GenomeSequenceMatrix({
                 key={rowIdx}
                 className="grid grid-cols-[30px_1fr] items-center gap-2.5"
               >
-                {/* GenBank-style 1-based Nucleotide Index */}
                 <span className="cq-mono-slashed text-right text-[9px] text-[var(--cq-ink-faint)]">
                   {(rowStart + 1).toString().padStart(3, '0')}
                 </span>
@@ -112,16 +111,17 @@ export function GenomeSequenceMatrix({
                 <div className="grid grid-cols-12 gap-1">
                   {rowBases.map((base, colOffset) => {
                     const idx = rowStart + colOffset;
-                    const seg = getSegmentAtBase(idx);
+                    const seg = segments ? getSegmentAtBase(segments, idx) : null;
                     const isScratched = scratched.has(idx);
                     const isSpliceSite =
+                      seg !== null &&
                       seg.kind === 'intron' &&
                       (idx < seg.startIndex + 2 || idx >= seg.endIndex - 2);
 
                     let cellClass =
                       'border-[var(--cq-border-subtle)] bg-[#080808] text-[var(--cq-ink-bright)] hover:border-[var(--cq-border-mid)] hover:text-[var(--cq-ink-pure)]';
 
-                    if (revealSpliceMap) {
+                    if (revealSpliceMap && seg) {
                       if (seg.kind === 'exon') {
                         cellClass =
                           'border-[var(--cq-ink-pure)] bg-[var(--cq-ink-pure)] font-semibold text-[var(--cq-bg-void)]';
@@ -158,17 +158,18 @@ export function GenomeSequenceMatrix({
         </div>
       </div>
 
-      {/* Live Nucleotide Telemetry Strip */}
       <div className="flex items-center justify-between border border-[var(--cq-border-subtle)] bg-[var(--cq-bg-panel)] px-3 py-2">
         <span className="cq-mono-slashed text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase">
           BP #{(inspectedIdx + 1).toString().padStart(3, '0')} // BASE:{' '}
           <strong className="text-[var(--cq-ink-pure)]">
-            {GENOME_SEQUENCE[inspectedIdx]}
+            {sequence[inspectedIdx] ?? '-'}
           </strong>
         </span>
 
         <span className="cq-mono-slashed text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase">
-          {revealSpliceMap ? inspectedSeg.label : 'CLICK BASE TO MARK EXCISION'}
+          {revealSpliceMap && inspectedSeg
+            ? inspectedSeg.label
+            : 'CLICK BASE TO MARK EXCISION'}
         </span>
       </div>
     </div>

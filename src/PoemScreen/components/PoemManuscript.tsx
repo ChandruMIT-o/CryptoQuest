@@ -1,20 +1,26 @@
 import { useState } from 'react';
-import { getPlainPoemText, POEM_STANZAS } from '../poemData';
+import { getPlainPoemText, type PoemStanza } from '../poemData';
 
 export interface PoemManuscriptProps {
+  stanzas: readonly PoemStanza[];
+  omittedLetters: readonly string[] | null;
   revealAudit: boolean;
 }
 
 /**
  * Editorial 6-stanza dossier manuscript with wide unbroken verse lines
- * and one-click text copy (no automated letter-by-letter probe strip).
+ * and one-click text copy.
  */
-export function PoemManuscript({ revealAudit }: PoemManuscriptProps) {
+export function PoemManuscript({
+  stanzas,
+  omittedLetters,
+  revealAudit,
+}: PoemManuscriptProps) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(getPlainPoemText());
+      await navigator.clipboard.writeText(getPlainPoemText(stanzas));
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
@@ -24,10 +30,9 @@ export function PoemManuscript({ revealAudit }: PoemManuscriptProps) {
 
   return (
     <div className="flex w-full flex-col gap-3">
-      {/* Top Specimen Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 select-none">
         <span className="cq-mono-slashed text-[length:var(--cq-text-xs)] tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-mid)] uppercase">
-          MANUSCRIPT // 06 STANZAS
+          MANUSCRIPT // {stanzas.length.toString().padStart(2, '0')} STANZAS
         </span>
 
         <button
@@ -39,7 +44,6 @@ export function PoemManuscript({ revealAudit }: PoemManuscriptProps) {
         </button>
       </div>
 
-      {/* Wide 6-Stanza Prose Container */}
       <div className="relative border border-[var(--cq-border-mid)] bg-black p-4 sm:p-6">
         <span
           aria-hidden="true"
@@ -59,7 +63,7 @@ export function PoemManuscript({ revealAudit }: PoemManuscriptProps) {
         />
 
         <div className="grid grid-cols-1 gap-4 min-[1360px]:grid-cols-2 min-[1360px]:gap-x-6 min-[1360px]:gap-y-4">
-          {POEM_STANZAS.map((stanza) => (
+          {stanzas.map((stanza, idx) => (
             <article
               key={stanza.index}
               className="border border-[var(--cq-border-subtle)] bg-[#070707] px-4 py-3.5"
@@ -69,9 +73,9 @@ export function PoemManuscript({ revealAudit }: PoemManuscriptProps) {
                   0{stanza.index} // {stanza.numeral}
                 </span>
 
-                {revealAudit && (
+                {revealAudit && omittedLetters && omittedLetters[idx] && (
                   <span className="border border-[var(--cq-ink-pure)] bg-[var(--cq-ink-pure)] px-1.5 font-semibold text-[var(--cq-bg-void)]">
-                    OMITS: {stanza.omittedLetter}
+                    OMITS: {omittedLetters[idx]}
                   </span>
                 )}
               </div>

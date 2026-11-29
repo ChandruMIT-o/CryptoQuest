@@ -1,4 +1,9 @@
-import { useCallback, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import {
+  adminDevSolve,
+  fetchChamberData,
+  submitChamberAnswer,
+} from '../firebase/api';
 import {
   ChamberFeedbackOverlay,
   CipherScrambleText,
@@ -11,76 +16,120 @@ import {
   type FeedbackEvent,
   type HalftoneFocusMode,
 } from '../shared';
-import {
-  isValidSpectrogramAnswer,
-  SPECTROGRAM_ANSWER,
-} from './audioSynth';
+import { type SpectrogramPublicPayload } from './audioSynth';
 import { AudioInterceptDeck } from './components/AudioInterceptDeck';
 import { SpectrogramDiffViewer } from './components/SpectrogramDiffViewer';
 
 export interface SpectrogramScreenProps {
   callsign: string;
+  isAdmin?: boolean;
   onExitToLogin: () => void;
   onProceedNext: () => void;
-  onSolve?: () => void;
+  onSolve?: (completedLevels?: number[], currentLevel?: number) => void;
+}
+
+interface SpectrogramDevData {
+  passkey: string;
 }
 
 export function SpectrogramScreen({
   callsign,
+  isAdmin = false,
   onExitToLogin,
   onProceedNext,
   onSolve,
 }: SpectrogramScreenProps) {
+  const [interceptData, setInterceptData] =
+    useState<SpectrogramPublicPayload | null>(null);
+  const [solvedPasskey, setSolvedPasskey] = useState('');
   const [answer, setAnswer] = useState('');
-  const [status, setStatus] = useState<'idle' | 'wrong' | 'solved'>('idle');
+  const [status, setStatus] = useState<
+    'idle' | 'submitting' | 'wrong' | 'solved'
+  >('idle');
   const [feedback, setFeedback] = useState<FeedbackEvent | null>(null);
   const [viewMode, setViewMode] = useState<'deck' | 'spectrogram'>('deck');
   const [focusMode, setFocusMode] = useState<HalftoneFocusMode>('idle');
   const [pulseCount, setPulseCount] = useState(0);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetchChamberData<SpectrogramPublicPayload, SpectrogramDevData>(5)
+      .then((res) => {
+        if (cancelled) return;
+        setInterceptData(res.data);
+        if (res.alreadySolved && res.postSolveData) {
+          setStatus('solved');
+          setSolvedPasskey(res.postSolveData.passkey);
+          setFocusMode('authenticated');
+        }
+      })
+      .catch(() => {
+        // Handled cleanly
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const triggerPulse = useCallback(() => {
     setPulseCount((c) => c + 1);
   }, []);
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (status === 'submitting') return;
     triggerPulse();
+    setStatus('submitting');
 
-    if (isValidSpectrogramAnswer(answer)) {
-      setStatus('solved');
-      setViewMode('spectrogram');
-      setFocusMode('authenticated');
-      onSolve?.();
-      setFeedback((prev) => ({
-        kind: 'success',
-        nonce: (prev?.nonce ?? 0) + 1,
-        doorNumber: '05',
-        passkey: SPECTROGRAM_ANSWER,
-      }));
-    } else {
+    try {
+      const res = await submitChamberAnswer(5, { answer });
+      if (res.solved && res.passkey) {
+        setStatus('solved');
+        setSolvedPasskey(res.passkey);
+        setViewMode('spectrogram');
+        setFocusMode('authenticated');
+        onSolve?.(res.completedLevels, res.currentLevel);
+        setFeedback((prev) => ({
+          kind: 'success',
+          nonce: (prev?.nonce ?? 0) + 1,
+          doorNumber: '05',
+          passkey: res.passkey!,
+        }));
+      } else {
+        setStatus('wrong');
+        setFeedback((prev) => ({
+          kind: 'error',
+          nonce: (prev?.nonce ?? 0) + 1,
+          doorNumber: '05',
+          errorLabel: res.errorLabel ?? 'INVALID CIPHER',
+        }));
+      }
+    } catch {
       setStatus('wrong');
       setFeedback((prev) => ({
         kind: 'error',
         nonce: (prev?.nonce ?? 0) + 1,
         doorNumber: '05',
-        errorLabel: 'INVALID CIPHER',
+        errorLabel: 'TRANSMISSION ERROR',
       }));
     }
   };
 
-  const handleDevSolve = () => {
-    setAnswer(SPECTROGRAM_ANSWER);
+  const handleDevSolve = async () => {
+    triggerPulse();
+    const res = await adminDevSolve<SpectrogramDevData>(5);
+    setAnswer(res.devData.passkey);
+    setSolvedPasskey(res.devData.passkey);
     setStatus('solved');
     setViewMode('spectrogram');
     setFocusMode('authenticated');
-    onSolve?.();
+    onSolve?.(res.completedLevels, res.currentLevel);
     setFeedback((prev) => ({
       kind: 'success',
       nonce: (prev?.nonce ?? 0) + 1,
       doorNumber: '05',
-      passkey: SPECTROGRAM_ANSWER,
+      passkey: res.devData.passkey,
     }));
-    triggerPulse();
   };
 
   return (
@@ -88,7 +137,6 @@ export function SpectrogramScreen({
       <ChamberFeedbackOverlay event={feedback} />
 
       <section className="relative flex min-h-dvh w-full flex-col justify-between overflow-hidden bg-[var(--cq-bg-stage)] p-[var(--cq-dossier-pad)]">
-        {/* Subtle Ambient Halftone Field */}
         <HalftoneCanvas
           variant="ambient"
           focusMode={focusMode}
@@ -96,7 +144,6 @@ export function SpectrogramScreen({
           className="absolute inset-0 h-full w-full opacity-80"
         />
 
-        {/* Minimal Top Header */}
         <header className="relative z-10 flex items-start justify-between gap-4">
           <DotMatrixText
             text="05"
@@ -109,33 +156,38 @@ export function SpectrogramScreen({
 
           <div className="flex flex-col items-end gap-2 text-right">
             <div className="cq-mono-slashed flex items-center gap-3 text-[length:var(--cq-text-xs)] tracking-[var(--cq-tracking-label)] text-[var(--cq-ink-mid)] uppercase">
-              <span>{callsign || 'OPR_DEV'}</span>
+              <span>{callsign || 'OPERATIVE'}</span>
               <span className="text-[var(--cq-ink-faint)]">/</span>
               <span>05 OF 10</span>
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setViewMode((v) =>
-                    v === 'deck' ? 'spectrogram' : 'deck',
-                  );
-                  triggerPulse();
-                }}
-                className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
-                title="Temporary developer toggle to inspect STFT spectrogram subtraction"
-              >
-                {viewMode === 'deck' ? '[DEV: DIFF VIEW]' : '[DEV: AUDIO DECK]'}
-              </button>
-              {status !== 'solved' && (
-                <button
-                  type="button"
-                  onClick={handleDevSolve}
-                  className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
-                >
-                  [DEV: SOLVE]
-                </button>
+              {isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode((v) =>
+                        v === 'deck' ? 'spectrogram' : 'deck',
+                      );
+                      triggerPulse();
+                    }}
+                    className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
+                  >
+                    {viewMode === 'deck'
+                      ? '[DEV: DIFF VIEW]'
+                      : '[DEV: AUDIO DECK]'}
+                  </button>
+                  {status !== 'solved' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDevSolve()}
+                      className="cq-mono-slashed cursor-pointer border border-dashed border-[var(--cq-border-mid)] px-2 py-1 text-[length:var(--cq-text-micro)] tracking-[var(--cq-tracking-mono)] text-[var(--cq-ink-muted)] uppercase transition-colors hover:border-[var(--cq-ink-pure)] hover:text-[var(--cq-ink-pure)]"
+                    >
+                      [DEV: SOLVE]
+                    </button>
+                  )}
+                </>
               )}
               <button
                 type="button"
@@ -148,16 +200,17 @@ export function SpectrogramScreen({
           </div>
         </header>
 
-        {/* Core Workspace */}
         <div className="relative z-10 mx-auto my-6 grid w-full max-w-[960px] grid-cols-1 items-center gap-8 lg:my-4 lg:grid-cols-[1.38fr_minmax(300px,360px)] lg:gap-10">
-          {/* Left: Stereo Tape Deck or Live STFT Spectrogram Diff Inspector */}
-          {viewMode === 'spectrogram' ? (
-            <SpectrogramDiffViewer />
+          {!interceptData ? (
+            <div className="cq-mono-slashed border border-[var(--cq-border-mid)] bg-black p-10 text-center text-xs tracking-[0.18em] text-[var(--cq-ink-muted)] uppercase">
+              SYNTHESIZING INTERCEPT WAVEFORM...
+            </div>
+          ) : viewMode === 'spectrogram' ? (
+            <SpectrogramDiffViewer interceptData={interceptData} />
           ) : (
-            <AudioInterceptDeck />
+            <AudioInterceptDeck interceptData={interceptData} />
           )}
 
-          {/* Right: Stark Inverted Door Passkey Vault */}
           <InvertedVaultCard feedback={feedback} isSolved={status === 'solved'}>
             {status === 'solved' ? (
               <div className="flex flex-col gap-4 p-6">
@@ -167,7 +220,7 @@ export function SpectrogramScreen({
                   </div>
                   <div className="cq-mono-slashed mt-1 text-[length:var(--cq-text-lg)] font-bold tracking-[var(--cq-tracking-mono)] text-black uppercase">
                     <CipherScrambleText
-                      text={SPECTROGRAM_ANSWER}
+                      text={solvedPasskey}
                       triggerKey={feedback?.nonce}
                     />
                   </div>
@@ -222,7 +275,12 @@ export function SpectrogramScreen({
                   }}
                 />
 
-                <TacticalButton type="submit" inverted rightBadge="UNLOCK →">
+                <TacticalButton
+                  type="submit"
+                  inverted
+                  isLoading={status === 'submitting'}
+                  rightBadge="UNLOCK →"
+                >
                   SUBMIT PASSWORD
                 </TacticalButton>
               </form>
@@ -230,7 +288,6 @@ export function SpectrogramScreen({
           </InvertedVaultCard>
         </div>
 
-        {/* Minimal Footer */}
         <footer className="relative z-10 flex flex-wrap items-end justify-between gap-4">
           <DotMatrixText
             text="THE DISSONANCE"
