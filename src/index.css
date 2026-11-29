@@ -1,0 +1,101 @@
+@import "tailwindcss";
+@import "./shared/styles/tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100dvh;
+  background-color: var(--cq-bg-void);
+  color: var(--cq-ink-pure);
+  font-family: var(--cq-font-sans);
+  font-feature-settings: "zero" 1, "tnum" 1;
+  font-variant-numeric: tabular-nums slashed-zero;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+#root {
+  width: 100%;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+::selection {
+  background-color: var(--cq-ink-pure);
+  color: var(--cq-bg-void);
+}
+
+/* ==========================================================================
+   ARCHITECTURAL MONOCHROME CUSTOM SCROLLBAR
+   ========================================================================== */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #000000;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.36);
+  border: 1px solid #000000;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #ffffff;
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: #ffffff;
+}
+
+::-webkit-scrollbar-corner {
+  background: #000000;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.45) #000000;
+  }
+}
+
+/* Subtle halftone dot-matrix utility surface */
+.cq-halftone-strip {
+  background-image: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.28) 1.1px,
+    transparent 1.2px
+  );
+  background-size: 6px 6px;
+}
+
+.cq-mono-slashed {
+  font-family: var(--cq-font-mono);
+  font-variant-numeric: tabular-nums slashed-zero;
+  font-feature-settings: "zero" 1, "tnum" 1;
+}
+
+/* Force custom Morse SVG cursor across buttons, inputs, and interactive controls during Step 2 */
+.cq-morse-cursor-override,
+.cq-morse-cursor-override *,
+.cq-morse-cursor-override *::before,
+.cq-morse-cursor-override *::after {
+  cursor: var(--cq-morse-cursor) !important;
+}

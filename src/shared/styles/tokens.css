@@ -1,0 +1,419 @@
+/* ==========================================================================
+   CRYPTOQUEST — CENTRAL DESIGN TOKENS
+   Pure Abyssal Black (#000000) & Stark Monochrome White (#FFFFFF) Dossier
+   ========================================================================== */
+
+:root {
+  /* Core Surfaces — Pure Black Depth Ramp */
+  --cq-bg-void: #000000;
+  --cq-bg-stage: #000000;
+  --cq-bg-panel: rgba(5, 5, 5, 0.92);
+  --cq-bg-panel-elevated: #0a0a0a;
+  --cq-bg-input: rgba(0, 0, 0, 0.94);
+  --cq-bg-input-focus: rgba(12, 12, 12, 0.98);
+
+  /* Pure White & Neutral Achromatic Halftone Ramp */
+  --cq-ink-pure: #ffffff;
+  --cq-ink-bright: #e5e5e5;
+  --cq-ink-mid: #999999;
+  --cq-ink-muted: #666666;
+  --cq-ink-faint: #333333;
+  --cq-ink-ghost: #141414;
+
+  /* Precision Borders & Hairlines */
+  --cq-border-subtle: rgba(255, 255, 255, 0.12);
+  --cq-border-mid: rgba(255, 255, 255, 0.25);
+  --cq-border-strong: rgba(255, 255, 255, 0.65);
+  --cq-border-active: #ffffff;
+
+  /* Tactical Monochrome Signals (Zero Color Tint) */
+  --cq-signal-lock: #ffffff;
+  --cq-signal-live: #d4d4d4;
+  --cq-signal-alert: #ffffff;
+
+  /* Typography Families */
+  --cq-font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --cq-font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+  --cq-font-serif: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+
+  /* Type Scale */
+  --cq-text-micro: 0.625rem;   /* 10px — surveillance micro-telemetry */
+  --cq-text-xs: 0.72rem;       /* 11.5px — labels, classifications */
+  --cq-text-sm: 0.8125rem;     /* 13px — body mono / tactical controls */
+  --cq-text-base: 0.9375rem;   /* 15px — primary inputs */
+  --cq-text-lg: 1.25rem;       /* 20px — sector coordinates & callouts */
+  --cq-text-xl: 1.75rem;       /* 28px — stacked numerals */
+
+  /* Tracking Scale */
+  --cq-tracking-tight: -0.02em;
+  --cq-tracking-mono: 0.06em;
+  --cq-tracking-label: 0.16em;
+  --cq-tracking-wide: 0.24em;
+
+  /* Spatial & Framing Metrics (Zero Global Outer Padding) */
+  --cq-frame-pad: 0px;
+  --cq-dossier-pad: clamp(0.85rem, 1.6vw, 1.35rem);
+  --cq-halftone-cell: 9px;
+
+  /* Motion & Easing */
+  --cq-ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --cq-ease-in-out-quart: cubic-bezier(0.76, 0, 0.24, 1);
+  --cq-duration-fast: 160ms;
+  --cq-duration-base: 320ms;
+  --cq-duration-slow: 700ms;
+}
+
+@keyframes cq-blink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cq-halftone-breathe {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes cq-scan-sweep {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.4;
+  }
+  80% {
+    opacity: 0.4;
+  }
+  100% {
+    transform: translateY(400%);
+    opacity: 0;
+  }
+}
+
+@keyframes cq-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ==========================================================================
+   DRAMATIC GAMIFIED BREACH & REJECTION KEYFRAMES
+   ========================================================================== */
+@keyframes cq-vault-recoil {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  12% {
+    transform: translate3d(-11px, 2px, 0) rotate(-0.9deg);
+  }
+  26% {
+    transform: translate3d(10px, -2px, 0) rotate(0.85deg);
+  }
+  40% {
+    transform: translate3d(-8px, 1px, 0) rotate(-0.6deg);
+  }
+  56% {
+    transform: translate3d(6px, -1px, 0) rotate(0.4deg);
+  }
+  72% {
+    transform: translate3d(-4px, 0, 0) rotate(-0.2deg);
+  }
+  88% {
+    transform: translate3d(2px, 0, 0) rotate(0deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+}
+
+@keyframes cq-vault-recoil-alt {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  12% {
+    transform: translate3d(11px, -2px, 0) rotate(0.9deg);
+  }
+  26% {
+    transform: translate3d(-10px, 2px, 0) rotate(-0.85deg);
+  }
+  40% {
+    transform: translate3d(8px, -1px, 0) rotate(0.6deg);
+  }
+  56% {
+    transform: translate3d(-6px, 1px, 0) rotate(-0.4deg);
+  }
+  72% {
+    transform: translate3d(4px, 0, 0) rotate(0.2deg);
+  }
+  88% {
+    transform: translate3d(-2px, 0, 0) rotate(0deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+}
+
+@keyframes cq-reject-flash {
+  0% {
+    opacity: 0.92;
+  }
+  18% {
+    opacity: 0.15;
+  }
+  34% {
+    opacity: 0.78;
+  }
+  52% {
+    opacity: 0.1;
+  }
+  68% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cq-reject-banner {
+  0% {
+    opacity: 0;
+    transform: scaleY(0.08) scaleX(1.04);
+  }
+  14% {
+    opacity: 1;
+    transform: scaleY(1) scaleX(1);
+  }
+  78% {
+    opacity: 1;
+    transform: scaleY(1) scaleX(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleY(0.04) scaleX(0.98);
+  }
+}
+
+@keyframes cq-breach-flash {
+  0% {
+    opacity: 0.95;
+  }
+  25% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cq-shockwave-ring {
+  0% {
+    transform: translate(-50%, -50%) scale(0.08);
+    opacity: 1;
+    border-width: 6px;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.8);
+    opacity: 0;
+    border-width: 1px;
+  }
+}
+
+@keyframes cq-breach-banner {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.2) scaleY(0.05);
+  }
+  16% {
+    opacity: 1;
+    transform: scaleX(1.02) scaleY(1);
+  }
+  24% {
+    transform: scaleX(1) scaleY(1);
+  }
+  82% {
+    opacity: 1;
+    transform: scaleX(1) scaleY(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.05) scaleY(0.02);
+  }
+}
+
+@keyframes cq-vault-unlock-pop {
+  0% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.95);
+  }
+  45% {
+    transform: scale(1.025);
+    box-shadow: 0 0 64px 12px rgba(255, 255, 255, 0.5);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 36px 0 rgba(255, 255, 255, 0.22);
+  }
+}
+
+/* Inverted halftone dot-matrix strip (black dots on stark white card) */
+.cq-halftone-strip-inverted {
+  background-image: radial-gradient(
+    circle,
+    rgba(0, 0, 0, 0.42) 1.15px,
+    transparent 1.25px
+  );
+  background-size: 6px 6px;
+}
+
+/* ==========================================================================
+   CAPTIVATING PINK / PURPLE IRIDESCENT SHIMMER FOR PROCEED BUTTONS
+   ========================================================================== */
+@keyframes cq-proceed-gradient {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes cq-proceed-sheen {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  55%,
+  100% {
+    transform: translateX(240%) skewX(-22deg);
+  }
+}
+
+@keyframes cq-proceed-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 16px rgba(219, 39, 119, 0.45),
+      0 4px 22px rgba(147, 51, 234, 0.35),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.32);
+  }
+  50% {
+    box-shadow:
+      0 0 28px rgba(244, 114, 182, 0.78),
+      0 6px 34px rgba(168, 85, 247, 0.62),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.65);
+  }
+}
+
+.cq-btn-proceed {
+  background-image: linear-gradient(
+    115deg,
+    #581c87 0%,
+    #9333ea 22%,
+    #db2777 48%,
+    #f472b6 64%,
+    #7e22ce 84%,
+    #581c87 100%
+  );
+  background-size: 260% 260%;
+  animation:
+    cq-proceed-gradient 4.2s ease infinite,
+    cq-proceed-glow 2.4s ease-in-out infinite;
+}
+
+.cq-btn-proceed-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.12) 32%,
+    rgba(255, 255, 255, 0.78) 50%,
+    rgba(253, 186, 255, 0.25) 68%,
+    transparent 100%
+  );
+  animation: cq-proceed-sheen 2.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+/* ==========================================================================
+   BEAMING PROGRESS PULSES & LIVE LEADERBOARD ANIMATIONS
+   ========================================================================== */
+@keyframes cq-beam-vertical {
+  0% {
+    top: -28%;
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    top: 105%;
+    opacity: 0;
+  }
+}
+
+@keyframes cq-beam-horizontal {
+  0% {
+    transform: translateX(-120%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(260%);
+    opacity: 0;
+  }
+}
+
+@keyframes cq-node-sonar {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(2.75);
+    opacity: 0;
+  }
+}
+
+@keyframes cq-enclosure-border-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 18px rgba(255, 255, 255, 0.08),
+      inset 0 0 18px rgba(255, 255, 255, 0.03);
+  }
+  50% {
+    box-shadow:
+      0 0 32px rgba(255, 255, 255, 0.2),
+      inset 0 0 26px rgba(255, 255, 255, 0.07);
+  }
+}
+
+@keyframes cq-row-flash {
+  0% {
+    background-color: rgba(255, 255, 255, 0.28);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
